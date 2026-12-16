@@ -73,7 +73,7 @@ export class Session {
     )
     ready.finally(stop).catch(() => {})
     try {
-      this.#dev = await this.vivari.spawn("bun", ["run", "dev"], { cwd: APP_DIR })
+      this.#dev = await this.vivari.spawn("bun", ["node_modules/hamur/bin/hamur.ts", "dev"], { cwd: APP_DIR })
     } catch {
       settle?.reject(new BootError(bootError.devExited(127)))
       return { ready }
