@@ -664,9 +664,10 @@ return { normalizeBuildOptions };`,
   )() as {
     normalizeBuildOptions: (
       options: Record<string, unknown>,
-      host: { path: typeof nodePath; cwd: string },
+      host: { path: typeof nodePath; cwd: string; env?: Record<string, string> },
     ) => { config: { exportConditions: string[] } }
   }
+  const PRODUCTION = { "process.env.NODE_ENV": JSON.stringify("production") }
   const UI = {
     "node_modules/ui/package.json": JSON.stringify({
       name: "ui",
@@ -700,18 +701,59 @@ return { normalizeBuildOptions };`,
     ["browser", ["client.js", "store-client.js"]],
     ["bun", ["server.js", "store-server.js"]],
     ["node", ["server.js", "store-server.js"]],
-  ])("a %s build takes the files of its target's conditions", async (target, files) => {
-    expect(await built({ target })).toEqual(files)
+  ])("a %s production build takes the files of its target's conditions", async (target, files) => {
+    expect(await built({ target, define: PRODUCTION })).toEqual(files)
   })
 
   test("a browser build is the default target", async () => {
-    expect(await built({})).toEqual(["client.js", "store-client.js"])
+    expect(await built({ define: PRODUCTION })).toEqual(["client.js", "store-client.js"])
   })
 
   test("the build's conditions come before its target's", async () => {
-    expect(await built({ target: "browser", conditions: ["development"] })).toEqual(["client.js", "store-dev.js"])
-    expect(await built({ target: "browser", conditions: "worker" })).toEqual(["server.js", "store-client.js"])
+    expect(await built({ target: "browser", define: PRODUCTION, conditions: ["development"] })).toEqual([
+      "client.js",
+      "store-dev.js",
+    ])
+    expect(await built({ target: "browser", define: PRODUCTION, conditions: "worker" })).toEqual([
+      "server.js",
+      "store-client.js",
+    ])
   })
+
+  const ENV = {
+    "node_modules/env/package.json": JSON.stringify({
+      name: "env",
+      exports: {
+        "./development": { development: "./true.js", production: "./false.js", default: "./dev-fallback.js" },
+      },
+    }),
+    "node_modules/env/true.js": "export default true;\n",
+    "node_modules/env/false.js": "export default false;\n",
+    "node_modules/env/dev-fallback.js":
+      "const node_env = globalThis.process?.env?.NODE_ENV;\nexport default node_env && !node_env.startsWith('prod');\n",
+  }
+  test.each([
+    ["no NODE_ENV", {}, {}, "true.js"],
+    ["NODE_ENV defined as development", { define: { "process.env.NODE_ENV": '"development"' } }, {}, "true.js"],
+    ["NODE_ENV defined as production", { define: PRODUCTION }, {}, "false.js"],
+    ["NODE_ENV production in the environment", {}, { NODE_ENV: "production" }, "false.js"],
+    [
+      "NODE_ENV defined as development over production in the environment",
+      { define: { "process.env.NODE_ENV": "'development'" } },
+      { NODE_ENV: "production" },
+      "true.js",
+    ],
+  ])(
+    "a build with %s takes the development condition as Bun's does unless it is production",
+    async (_, options, env, file) => {
+      const dir = await project(ENV)
+      const { exportConditions } = normalizeBuildOptions(
+        { entrypoints: [join(dir, "entry.js")], target: "bun", ...options },
+        { path: nodePath, cwd: dir, env },
+      ).config
+      expect(basename(moduleSystem(dir).resolveFilename("env/development", dir, exportConditions).id)).toBe(file)
+    },
+  )
 
   test("an empty condition is refused", () => {
     expect(() =>
