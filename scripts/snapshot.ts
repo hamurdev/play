@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { FRAMEWORKS } from "../frameworks.ts"
+import { LOCKFILES } from "../shared/project.ts"
 import { readBase } from "./base.ts"
 
 const root = join(import.meta.dir, "..")
@@ -45,10 +46,13 @@ window.snapshot = async (framework) => {
     const [output, code] = await Promise.all([install.output.text(), install.exit])
     if (code !== 0) return { code, output }
     const installMs = Math.round(performance.now() - started)
+    const lockfiles = {}
+    for (const name of ${JSON.stringify(LOCKFILES)})
+      if (await vivari.fs.exists(\`\${APP}/\${name}\`)) lockfiles[name] = await vivari.fs.readFile(\`\${APP}/\${name}\`, "utf-8")
     const deps = await vivari.exportDeps(APP)
     const upload = await fetch(\`/deps/\${framework}.bin\`, { method: "POST", body: deps.snapshot })
     if (!upload.ok) return { code: -1, output: \`the upload of \${framework}.bin answered \${upload.status}\` }
-    return { code, output, keys: deps.keys, bytes: deps.snapshot.byteLength, installMs }
+    return { code, output, keys: deps.keys, bytes: deps.snapshot.byteLength, installMs, lockfiles }
   } finally {
     vivari.teardown()
   }
@@ -72,6 +76,7 @@ interface Snapshot {
   keys?: string[]
   bytes?: number
   installMs?: number
+  lockfiles?: Record<string, string>
 }
 
 function fail(message: string): never {
@@ -153,8 +158,15 @@ try {
   const manifest: Record<string, { asset: string; bytes: number }> = {}
   for (const framework of FRAMEWORKS) {
     const made = await view.evaluate<Snapshot>(`snapshot(${JSON.stringify(framework)})`)
-    if (made.code !== 0 || !made.keys || made.bytes === undefined)
+    if (made.code !== 0 || !made.keys || made.bytes === undefined || !made.lockfiles)
       fail(`bun install of the ${framework} base project exited with ${made.code}\n${made.output}`)
+    // ensureDeps keys a project on its lockfile and the package manager it names: the base carries the lockfile the snapshot was keyed on.
+    const basePath = join(baseDir, `${framework}.json`)
+    const base = (await Bun.file(basePath).json()) as Record<string, string>
+    const files = { ...base, ...made.lockfiles }
+    const sorted = Object.fromEntries(Object.keys(files).sort().map((path) => [path, files[path]!]))
+    await Bun.write(basePath, JSON.stringify(sorted))
+    console.log(`base/${framework}.json: with ${Object.keys(made.lockfiles).join(", ") || "no lockfile"}`)
     for (const key of made.keys) manifest[key] = { asset: `${framework}.bin`, bytes: made.bytes }
     console.log(`deps/${framework}.bin: ${made.bytes} bytes, bun install ${made.installMs} ms in the runtime`)
   }
