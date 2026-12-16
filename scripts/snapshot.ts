@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { FRAMEWORKS } from "../frameworks.ts"
+import { FRAMEWORKS } from "../shared/frameworks.ts"
 import { LOCKFILES } from "../shared/project.ts"
 import { readBase } from "./base.ts"
 

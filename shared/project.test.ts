@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { applyLink, dependenciesChanged, isShown, leftOutLine, linkFiles, longLinkLine, tabsToOpen } from "./project.ts"
 
-const bytes = (text: string) => new TextEncoder().encode(text)
-
 describe("a project and its base", () => {
   const base = { "app/pages/index.ts": "home", "server/hello.ts": "hello", "package.json": "{}" }
 
@@ -14,14 +12,13 @@ describe("a project and its base", () => {
   })
 
   test("Share carries what differs and leaves out lockfiles and binary files", () => {
-    const project = {
-      "app/pages/index.ts": bytes("edited"),
-      "package.json": bytes("{}"),
-      "app/pages/about.ts": bytes("about"),
-      "bun.lock": bytes("lock"),
-      "public/logo.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe]),
-    }
-    const { files, leftOut } = linkFiles(base, project)
+    const project = new Map([
+      ["app/pages/index.ts", "edited"],
+      ["package.json", "{}"],
+      ["app/pages/about.ts", "about"],
+      ["bun.lock", "lock"],
+    ])
+    const { files, leftOut } = linkFiles(base, project, new Set(["public/logo.png"]))
     expect(files).toEqual({ "app/pages/index.ts": "edited", "app/pages/about.ts": "about", "server/hello.ts": null })
     expect(leftOutLine(leftOut)).toBe("Left out of the link: bun.lock (lockfile), public/logo.png (binary)")
   })

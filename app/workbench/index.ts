@@ -18,33 +18,36 @@ import {
 } from "../../shared/boot.ts"
 import { decodeLink, encodeLink, isProjectPath, LinkError, type LinkInput } from "../../shared/link.ts"
 import { hasPreviewOrigin, previewDomain } from "../../shared/preview.ts"
+import { dependenciesChanged, leftOutLine, LONG_LINK, longLinkLine } from "../../shared/project.ts"
+import { createAsk } from "../utils/ask.ts"
+import { createEditor, editorState } from "../utils/editor.ts"
+import { icons } from "../utils/icons.ts"
+import { Output } from "../utils/output.ts"
+import { ICON_BUTTON } from "../utils/ui.ts"
 import {
-  applyLink,
-  dependenciesChanged,
-  leftOutLine,
-  linkFiles,
-  LONG_LINK,
-  longLinkLine,
-  tabsToOpen,
-} from "../../shared/project.ts"
-import { ask } from "./ask.ts"
-import { createEditor, editorState } from "./editor.ts"
-import { icons } from "./icons.ts"
-import { Output } from "./output.ts"
+  DRAFTS_OFF,
+  draftKey,
+  draftRecord,
+  DraftWriter,
+  moveLegacyDraft,
+  openDrafts,
+  startProject,
+  type DraftRecord,
+} from "./drafts.ts"
+import { Project, type ProjectEvents } from "./project.ts"
 import { BootError, Session } from "./session.ts"
-import { ICON_BUTTON } from "./ui.ts"
+import { createStore, type PlayState, type StepState } from "./store.ts"
 
 export interface WorkbenchOptions {
   version: string
   frameworks: string[]
 }
 
-const draftKey = (framework: string) => `hamur-play:draft:${framework}`
-
 class Stopped extends Error {}
 
 type Valued = HTMLElement & { value: unknown }
 type Tree = Valued & { expanded: unknown[] }
+type TabPart = { box: HTMLElement; tab: Valued; label: HTMLButtonElement }
 type TreeItem = Valued & { selectable?: boolean; expandable?: boolean }
 type Splitter = HTMLElement & { orientation: "horizontal" | "vertical" }
 type Toaster = HTMLElement & { manager: { add(toast: { title: string; description?: string }): unknown } }
@@ -105,7 +108,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
   const tabList = tabStrip.querySelector("hamur-tabs-list")!
   const editor = find("[data-editor]")
   const toaster = find<Toaster>("[data-toasts]")
-  const dialog = find<HTMLElement & { open?: boolean }>("[data-ask]")
+  const ask = createAsk(find<HTMLElement & { handle?: unknown }>("[data-ask]"))
   const frame = find<HTMLIFrameElement>("iframe[data-preview]")
   const pathInput = find<HTMLInputElement>("[data-preview-path]")
   const openLink = find<HTMLAnchorElement>("[data-open]")
@@ -116,16 +119,19 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
   const view = createEditor(editor)
   const write = (text: string) => output.write(text)
 
+  const store = createStore()
   let session: Session | undefined
+  let project: Project | undefined
+  let writer: DraftWriter | undefined
   let detach: (() => void) | undefined
+  let unwatch: (() => void) | undefined
   let framework = frameworks[0] ?? "html"
-  let base: Record<string, string> = {}
-  let active: string | undefined
-  const tabs = new Map<string, EditorState>()
-  const onDisk = new Map<string, string>()
-  const tabParts = new Map<string, { box: HTMLElement; label: HTMLButtonElement }>()
+  const states = new Map<string, EditorState>()
+  let restored: Record<string, string> = {}
+  let shown: string | undefined
+  let quiet = false
+  const tabParts = new Map<string, TabPart>()
   let tabIds = 0
-  const expanded = new Set<string>()
   const folders = new Set<string>()
   let listed: string | undefined
 
@@ -136,73 +142,133 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
     notes.hidden = false
   }
 
-  const step = async (name: BootStep, work: () => Promise<void>) => {
-    const item = find(`[data-step="${name}"]`)
-    for (const later of BOOT_STEPS.slice(BOOT_STEPS.indexOf(name))) {
-      const element = find(`[data-step="${later}"]`)
-      element.removeAttribute("data-state")
-      element.removeAttribute("data-ms")
+  const renderSteps = ({ boot, error }: PlayState) => {
+    for (const { step: name, state, ms } of boot) {
+      const item = find(`[data-step="${name}"]`)
+      if (state === "waiting") item.removeAttribute("data-state")
+      else item.dataset.state = state
+      if (ms === undefined) {
+        item.removeAttribute("data-ms")
+        item.removeAttribute("title")
+      } else {
+        item.dataset.ms = String(ms)
+        item.title = `${ms} ms`
+      }
     }
-    item.dataset.state = "running"
-    errorLine.hidden = true
+    errorLine.textContent = error ?? ""
+    errorLine.hidden = error === undefined
+  }
+
+  type StepItem = PlayState["boot"][number]
+
+  const setStep = (name: BootStep, state: StepState, ms?: number) =>
+    store.set({
+      boot: store.get().boot.map((item): StepItem => (item.step === name ? { step: name, state, ms } : item)),
+    })
+
+  const step = async (name: BootStep, work: () => Promise<void>) => {
+    const later = BOOT_STEPS.slice(BOOT_STEPS.indexOf(name))
+    store.set({
+      boot: store
+        .get()
+        .boot.map((item): StepItem =>
+          later.includes(item.step) ? { step: item.step, state: item.step === name ? "running" : "waiting" } : item,
+        ),
+      error: undefined,
+    })
     const started = performance.now()
     try {
       await work()
     } catch (error) {
-      item.dataset.state = "failed"
-      errorLine.textContent =
-        error instanceof BootError
-          ? error.message
-          : `${name}: ${error instanceof Error ? error.message : String(error)}`
-      errorLine.hidden = false
+      setStep(name, "failed")
+      store.set({
+        error:
+          error instanceof BootError
+            ? error.message
+            : `${name}: ${error instanceof Error ? error.message : String(error)}`,
+      })
       throw new Stopped()
     }
-    const ms = Math.round(performance.now() - started)
-    item.dataset.state = "done"
-    item.dataset.ms = String(ms)
-    item.title = `${ms} ms`
+    setStep(name, "done", Math.round(performance.now() - started))
   }
 
-  const readDraft = (): Record<string, string | null> => {
-    try {
-      const draft: unknown = JSON.parse(localStorage.getItem(draftKey(framework)) ?? "{}")
-      if (typeof draft !== "object" || draft === null) return {}
-      return Object.fromEntries(
-        Object.entries(draft).filter(
-          ([path, text]) => isProjectPath(path) && (typeof text === "string" || text === null),
-        ),
-      ) as Record<string, string | null>
-    } catch {
-      return {}
+  const editorEvents = {
+    save: () => {
+      if (shown !== undefined) void save(shown)
+    },
+    change: () => {
+      if (quiet || shown === undefined) return
+      project?.edited(shown)
+      writer?.schedule()
+    },
+  }
+
+  const stateOf = (path: string): EditorState => {
+    let state = states.get(path)
+    if (!state) {
+      state = editorState(path, restored[path] ?? project?.files.get(path) ?? "", editorEvents)
+      delete restored[path]
+      states.set(path, state)
     }
+    return state
   }
 
-  const changes = async () => linkFiles(base, await session!.readProject())
+  const textOf = (path: string): string | undefined =>
+    path === shown ? view.state.doc.toString() : (states.get(path)?.doc.toString() ?? restored[path])
 
-  const storeDraft = async () => {
-    if (!session) return
-    const { files } = await changes()
-    try {
-      localStorage.setItem(draftKey(framework), JSON.stringify(files))
-    } catch {}
+  const projectEvents: ProjectEvents = {
+    reload(path, text) {
+      if (path === shown) {
+        quiet = true
+        try {
+          view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } })
+        } finally {
+          quiet = false
+        }
+        return
+      }
+      const state = states.get(path)
+      if (state) states.set(path, state.update({ changes: { from: 0, to: state.doc.length, insert: text } }).state)
+    },
+    moved(from, to) {
+      const state = states.get(from)
+      if (state) {
+        states.delete(from)
+        states.set(to, state)
+      }
+      if (from in restored) {
+        restored[to] = restored[from]!
+        delete restored[from]
+      }
+      const part = tabParts.get(from)
+      if (part) {
+        tabParts.delete(from)
+        tabParts.set(to, part)
+        part.tab.value = to
+      }
+      if (shown === from) shown = to
+    },
   }
 
-  const showPreview = (path: string) => {
-    if (!session) return
-    const target = path.startsWith("/") ? path : `/${path}`
-    pathInput.value = target
-    frame.src = session.previewUrl(target)
-    openLink.href = frame.src
-    openLink.hidden = false
+  const showEditor = ({ tabs, active }: PlayState) => {
+    const open = new Set(tabs.map((tab) => tab.path))
+    for (const path of [...states.keys()]) if (!open.has(path)) states.delete(path)
+    for (const path of Object.keys(restored)) if (!open.has(path)) delete restored[path]
+    if (shown !== undefined && !open.has(shown)) shown = undefined
+    if (active === shown) return
+    if (shown !== undefined) states.set(shown, view.state)
+    shown = active
+    view.setState(active === undefined ? editorState("", "", { save() {}, change() {} }) : stateOf(active))
   }
 
-  const renderTabs = () => {
+  const renderTabs = ({ tabs, active }: PlayState) => {
+    const open = new Set(tabs.map((tab) => tab.path))
     for (const [path, part] of tabParts) {
-      if (tabs.has(path)) continue
+      if (open.has(path)) continue
       part.box.remove()
       tabParts.delete(path)
     }
-    for (const path of tabs.keys()) {
+    for (const { path, unsaved, changedInProject } of tabs) {
       let part = tabParts.get(path)
       if (!part) {
         const box = element(
@@ -214,19 +280,23 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
         const label = document.createElement("button")
         label.type = "button"
         label.id = `play-tab-${++tabIds}`
-        label.title = path
         label.className =
           "h-full cursor-pointer pl-3 font-mono text-xs whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
         tab.append(label)
+        const created: TabPart = { box, tab, label }
         box.append(
           tab,
-          iconButton("Close", `Close ${path}`, icons.close(), () => closeTab(path)),
+          iconButton("Close", `Close ${path}`, icons.close(), () => {
+            const current = [...tabParts].find(([, value]) => value === created)?.[0]
+            if (current !== undefined) project?.close(current)
+          }),
         )
         tabList.append(box)
-        tabParts.set(path, (part = { box, label }))
+        tabParts.set(path, (part = created))
       }
-      const text = path === active ? view.state.doc.toString() : tabs.get(path)!.doc.toString()
-      part.label.textContent = `${path.slice(path.lastIndexOf("/") + 1)}${onDisk.get(path) === text ? "" : " •"}`
+      const name = path.slice(path.lastIndexOf("/") + 1)
+      part.label.textContent = `${name}${changedInProject ? " !" : unsaved ? " •" : ""}`
+      part.label.title = changedInProject ? `${path} changed in the project` : path
     }
     tabStrip.value = active ?? null
     const label = active ? tabParts.get(active)?.label.id : undefined
@@ -234,61 +304,36 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
     else editor.removeAttribute("aria-labelledby")
   }
 
-  const activate = (path: string) => {
-    if (active && tabs.has(active)) tabs.set(active, view.state)
-    active = path
-    view.setState(tabs.get(path)!)
-    renderTabs()
-    tree.value = path
+  const showPreview = (path: string) => {
+    if (!session) return
+    const target = path.startsWith("/") ? path : `/${path}`
+    pathInput.value = target
+    store.set({ preview: { ...store.get().preview, path: target } })
+    frame.src = session.previewUrl(target)
+    openLink.href = frame.src
+    openLink.hidden = false
   }
 
-  const closeTab = (path: string) => {
-    if (path === active) tabs.set(path, view.state)
-    tabs.delete(path)
-    onDisk.delete(path)
-    if (path === active) {
-      const next = [...tabs.keys()].at(-1)
-      if (next) activate(next)
-      else {
-        active = undefined
-        view.setState(editorState("", "", { save() {}, change() {} }))
-        renderTabs()
-        tree.value = null
-      }
-    } else renderTabs()
-  }
-
-  const openFile = async (path: string) => {
-    if (!tabs.has(path)) {
-      let text: string
-      try {
-        text = new TextDecoder("utf-8", { fatal: true }).decode(await session!.read(path))
-      } catch {
-        note(`${path} is not UTF-8 text, so the editor does not open it.`)
-        tree.value = active ?? null
-        return
-      }
-      onDisk.set(path, text)
-      tabs.set(
-        path,
-        editorState(path, text, {
-          save: () => void save(path),
-          change: renderTabs,
-        }),
-      )
-    }
-    activate(path)
+  const openFile = (path: string) => {
+    if (!project || project.open(path)) return
+    if (project.binary.has(path)) note(`${path} is not UTF-8 text, so the editor does not open it.`)
+    tree.value = store.get().active ?? null
   }
 
   const save = async (path: string) => {
-    if (!session || path !== active) return
-    const text = view.state.doc.toString()
-    const before = onDisk.get(path)
-    await session.write(path, text)
-    onDisk.set(path, text)
-    renderTabs()
-    await storeDraft()
-    if (path === "package.json" && before !== undefined && dependenciesChanged(before, text)) await reinstall()
+    const text = textOf(path)
+    if (!project || text === undefined) return
+    const saved = await project.save(path, text, () =>
+      ask({
+        title: `${path} changed in the project`,
+        description: "Saving replaces it with your text.",
+        action: "Save",
+      }),
+    )
+    if (!saved) return
+    if (textOf(path) !== text) project.edited(path)
+    if (path === "package.json" && saved.before !== undefined && dependenciesChanged(saved.before, text))
+      await reinstall()
   }
 
   const reinstall = async () => {
@@ -358,12 +403,13 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
     return item
   }
 
-  const renderTree = async () => {
-    if (!session) return
-    const paths = await session.list()
+  const renderTree = () => {
+    if (!project) return
+    const paths = project.paths()
     const key = paths.join("\n")
     if (key === listed) return
     listed = key
+    const expanded = new Set(store.get().expanded)
     const top: Entry[] = []
     const byPath = new Map<string, Entry>()
     for (const path of paths) {
@@ -384,9 +430,10 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       for (const entry of entries) order(entry.children)
       return entries
     }
+    store.set({ expanded })
     tree.expanded = [...expanded]
     tree.replaceChildren(...order(top).map((entry) => treeItem(entry, 0)))
-    tree.value = active ?? null
+    tree.value = store.get().active ?? null
   }
 
   const askPath = (question: string, value: string): string | undefined => {
@@ -396,48 +443,33 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       note(`"${answer}" is not a path inside the project.`)
       return undefined
     }
+    if (project?.exists(answer)) {
+      note(`${answer} already exists.`)
+      return undefined
+    }
     return answer
   }
 
   const newFile = async () => {
+    const active = store.get().active
     const dir = active?.includes("/") ? active.slice(0, active.lastIndexOf("/") + 1) : ""
     const path = askPath("Path of the new file", dir)
-    if (!path || !session) return
-    await session.write(path, "")
-    await renderTree()
-    await openFile(path)
-    await storeDraft()
+    if (path) await project?.create(path)
   }
 
   const newFolder = async () => {
     const path = askPath("Path of the new folder", "")
-    if (!path || !session) return
-    await session.mkdir(path)
-    await renderTree()
+    if (path) await project?.createFolder(path)
   }
 
   const renameEntry = async (path: string) => {
     const next = askPath(`Rename ${path} to`, path)
-    if (!next || next === path || !session) return
-    await session.rename(path, next)
-    for (const open of [...tabs.keys()]) {
-      if (open !== path && !open.startsWith(`${path}/`)) continue
-      const moved = next + open.slice(path.length)
-      const state = open === active ? view.state : tabs.get(open)!
-      const text = onDisk.get(open)!
-      closeTab(open)
-      onDisk.set(moved, text)
-      tabs.set(moved, editorState(moved, state.doc.toString(), { save: () => void save(moved), change: renderTabs }))
-    }
-    if ([...tabs.keys()].length && !active) activate([...tabs.keys()][0]!)
-    renderTabs()
-    await renderTree()
-    await storeDraft()
+    if (next && next !== path) await project?.rename(path, next)
   }
 
   const removeEntry = async (path: string, folder: boolean) => {
-    if (!session) return
-    const sure = await ask(dialog, {
+    if (!project) return
+    const sure = await ask({
       title: `Delete ${path}?`,
       description: folder
         ? "The folder and everything in it are deleted from the project."
@@ -445,17 +477,13 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       action: "Delete",
       destructive: true,
     })
-    if (!sure) return
-    await session.remove(path)
-    for (const open of [...tabs.keys()]) if (open === path || open.startsWith(`${path}/`)) closeTab(open)
-    await renderTree()
-    await storeDraft()
+    if (sure) await project.remove(path)
   }
 
   const share = async () => {
-    if (!session) return
-    if (active) tabs.set(active, view.state)
-    const { files, leftOut } = await changes()
+    if (!project) return
+    const { files, leftOut } = project.diff()
+    const { tabs, preview } = store.get()
     const result = find("[data-share-result]")
     const lines = find("[data-share-notes]")
     lines.replaceChildren()
@@ -467,7 +495,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
     let href: string
     try {
       href = await encodeLink(
-        { framework, version, files, open: [...tabs.keys()], preview: pathInput.value || "/" },
+        { framework, version, files, open: tabs.map((tab) => tab.path), preview: preview.path || "/" },
         location.origin,
       )
     } catch (error) {
@@ -493,14 +521,29 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
 
   const switchFramework = async (next: string) => {
     if (next === framework) return
-    if (session && Object.keys((await changes()).files).length > 0) {
-      if (!(await ask(dialog, { title: `Open ${next}?`, description: KEEP_CHANGES, action: `Open ${next}` }))) {
+    const changed =
+      project !== undefined &&
+      (Object.keys(project.diff().files).length > 0 || store.get().tabs.some((tab) => tab.unsaved))
+    if (changed) {
+      if (!(await ask({ title: `Open ${next}?`, description: KEEP_CHANGES, action: `Open ${next}` }))) {
         select.value = framework
         return
       }
-      await storeDraft()
+      await writer?.flush()
     }
     location.assign(next === "html" ? "/" : `/?framework=${encodeURIComponent(next)}`)
+  }
+
+  const reset = async () => {
+    const sure = await ask({
+      title: "Reset the project?",
+      description: "Your changes on this page are deleted, and it loads again as it was opened.",
+      action: "Reset",
+      destructive: true,
+    })
+    if (!sure) return
+    await writer?.reset().catch(() => {})
+    location.reload()
   }
 
   const run = async () => {
@@ -525,7 +568,16 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       }
     }
     if (link?.version && link.version !== version) note(otherVersion(link.version, version))
-    if (link?.preview) pathInput.value = link.preview
+
+    const drafts = await openDrafts()
+    if (!drafts) note(DRAFTS_OFF)
+    const key = await draftKey(framework, link ? location.hash.slice(1) : undefined)
+    writer = new DraftWriter(
+      drafts,
+      key,
+      () => draftRecord(project!, store.get(), textOf, version),
+      () => note(DRAFTS_OFF),
+    )
 
     await step("boot", async () => {
       const domain = previewDomain(location.hostname, location.port)
@@ -533,22 +585,35 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       if (!hasPreviewOrigin(session.previewUrl())) throw new BootError(bootError.noPreviewOrigin(domain))
     })
 
-    let files: Record<string, string> = {}
-    const changed = link?.files ?? readDraft()
     await step("files", async () => {
       const response = await fetch(`/base/${framework}.json`)
       if (!response.ok) throw new BootError(bootError.download(framework, response.status))
-      base = (await response.json()) as Record<string, string>
-      const applied = applyLink(base, changed)
-      files = applied.files
-      if (applied.skipped.length)
-        note(`Not in the ${framework} base project, so not deleted: ${applied.skipped.join(", ")}`)
-      await session!.mount(files)
+      const base = (await response.json()) as Record<string, string>
+      let draft: DraftRecord | undefined
+      if (drafts)
+        try {
+          await moveLegacyDraft(localStorage, framework, drafts, version)
+          draft = await drafts.get(key)
+        } catch {
+          note(DRAFTS_OFF)
+        }
+      if (draft && draft.version !== version) note(otherVersion(draft.version, version))
+      const start = startProject(base, link, draft)
+      if (start.skipped.length)
+        note(`Not in the ${framework} base project, so not deleted: ${start.skipped.join(", ")}`)
+      await session!.mount(start.files)
+      restored = { ...start.unsaved }
+      project = new Project(session!, store, base, start.files, projectEvents, start.pinned)
+      pathInput.value = start.preview ?? "/"
+      store.set({ preview: { ...store.get().preview, path: pathInput.value } })
+      project.restore(start.open, start.active, Object.keys(start.unsaved))
     })
-    await renderTree()
-    for (const path of tabsToOpen(link?.open, changed, files)) await openFile(path)
-    const first = tabsToOpen(link?.open, changed, files)[0]
-    if (first) activate(first)
+    renderTree()
+    project!.subscribe(() => {
+      renderTree()
+      writer?.schedule()
+    })
+    unwatch = session!.watch((paths) => void project!.applyChanges(paths))
 
     await step("deps", async () => {
       const manifest = await fetch("/deps/index.json")
@@ -561,13 +626,25 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
     })
 
     detach = session!.vivari.attachPreview(frame)
-    session!.watch(() => void renderTree())
     for (const button of root.querySelectorAll<HTMLButtonElement>("[data-share], [data-new-file], [data-new-folder]")) {
       ;(button.parentElement as Toggled).disabled = false
       button.disabled = false
     }
     await runDev()
   }
+
+  let last = store.get()
+  const stopStore = store.subscribe((state) => {
+    if (state.boot !== last.boot || state.error !== last.error) renderSteps(state)
+    if (state.tabs !== last.tabs || state.active !== last.active) {
+      renderTabs(state)
+      showEditor(state)
+      if (state.active !== last.active) tree.value = state.active ?? null
+    }
+    if (project && (state.tabs !== last.tabs || state.active !== last.active || state.preview !== last.preview))
+      writer?.schedule()
+    last = state
+  })
 
   const narrow = matchMedia("(max-width: 900px)")
   const turn = () => {
@@ -590,15 +667,16 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       "valuechange",
       (event) => {
         const path = valueOf(event)
-        if (typeof path === "string" && path !== active) void openFile(path)
+        if (typeof path === "string" && path !== store.get().active) openFile(path)
       },
     ],
     [
       tree,
       "expandedchange",
       (event) => {
-        expanded.clear()
-        for (const path of valueOf(event) as unknown[]) if (typeof path === "string") expanded.add(path)
+        store.set({
+          expanded: new Set((valueOf(event) as unknown[]).filter((path): path is string => typeof path === "string")),
+        })
       },
     ],
     [
@@ -606,11 +684,12 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       "valuechange",
       (event) => {
         const path = valueOf(event)
-        if (typeof path === "string" && tabs.has(path) && path !== active) activate(path)
+        if (typeof path === "string" && path !== store.get().active) project?.activate(path)
       },
     ],
     [narrow, "change", turn],
     [shareButton, "click", () => void share()],
+    [find("[data-reset]"), "click", () => void reset()],
     [find("[data-new-file]"), "click", () => void newFile()],
     [find("[data-new-folder]"), "click", () => void newFolder()],
     [
@@ -621,19 +700,22 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
         showPreview(pathInput.value || "/")
       },
     ],
+    [window, "pagehide", () => void writer?.flush()],
   ]
   for (const [target, type, listener] of listeners) target.addEventListener(type, listener)
 
   run().catch((error: unknown) => {
     if (error instanceof Stopped) return
-    errorLine.textContent = error instanceof Error ? error.message : String(error)
-    errorLine.hidden = false
+    store.set({ error: error instanceof Error ? error.message : String(error) })
   })
 
   return () => {
+    void writer?.flush()
     for (const [target, type, listener] of listeners) target.removeEventListener(type, listener)
+    stopStore()
+    unwatch?.()
     detach?.()
     view.destroy()
-    session?.vivari.teardown()
+    session?.teardown()
   }
 }

@@ -1,3 +1,4 @@
+import { createAlertDialogHandle } from "@hamur/ui-web/alert-dialog"
 import { BUTTON_DESTRUCTIVE, BUTTON_PRIMARY } from "./ui.ts"
 
 export interface Question {
@@ -7,33 +8,41 @@ export interface Question {
   destructive?: boolean
 }
 
-type AlertDialog = HTMLElement & { open?: boolean }
+type OpenChange = CustomEvent<{ value: boolean; details: { reason: string; event?: Event } }>
 
-/** Opens the page's one `hamur-alert-dialog` with `question`; true for the action, false for Cancel, Escape or a click outside. */
-export function ask(
-  dialog: AlertDialog,
-  { title, description, action, destructive = false }: Question,
-): Promise<boolean> {
-  // The dialog's portal has moved itself to the body, so its parts are found in the document.
-  const document = dialog.ownerDocument
-  document.querySelector("hamur-alert-dialog-title")!.textContent = title
-  document.querySelector("hamur-alert-dialog-description")!.textContent = description
-  const button = document.querySelector<HTMLButtonElement>("[data-ask-action]")!
-  button.textContent = action
-  button.className = destructive ? BUTTON_DESTRUCTIVE : BUTTON_PRIMARY
-  return new Promise((resolve) => {
-    let answer = false
-    const chose = () => {
-      answer = true
-    }
-    const changed = (event: Event) => {
-      if ((event as CustomEvent<{ value: boolean }>).detail.value) return
-      button.removeEventListener("click", chose)
-      dialog.removeEventListener("openchange", changed)
-      resolve(answer)
-    }
-    button.addEventListener("click", chose)
-    dialog.addEventListener("openchange", changed)
-    dialog.open = true
-  })
+/** Asks with the page's one `hamur-alert-dialog`, opened by its handle: true for the action, false for Cancel or Escape. */
+export function createAsk(dialog: HTMLElement & { handle?: unknown }): (question: Question) => Promise<boolean> {
+  const handle = createAlertDialogHandle()
+  dialog.handle = handle
+  // The portal is `keep-mounted`, so the parts are in the document, moved to the body, while the dialog is closed.
+  const part = <T extends Element>(selector: string) => {
+    const found = dialog.ownerDocument.querySelector<T>(selector)
+    if (!found) throw new Error(`The confirm dialog has no ${selector}.`)
+    return found
+  }
+
+  return ({ title, description, action, destructive = false }) => {
+    const button = part<HTMLButtonElement>("[data-ask-action]")
+    part("hamur-alert-dialog-title").textContent = title
+    part("hamur-alert-dialog-description").textContent = description
+    button.textContent = action
+    button.className = destructive ? BUTTON_DESTRUCTIVE : BUTTON_PRIMARY
+    return new Promise<boolean>((resolve) => {
+      let chosen = false
+      const choose = () => {
+        chosen = true
+      }
+      const changed = (event: Event) => {
+        const { value, details } = (event as OpenChange).detail
+        if (value) return
+        dialog.removeEventListener("openchange", changed)
+        button.removeEventListener("click", choose)
+        const target = details.event?.target
+        resolve(details.reason === "close-press" && (chosen || (target instanceof Node && button.contains(target))))
+      }
+      button.addEventListener("click", choose)
+      dialog.addEventListener("openchange", changed)
+      handle.open(null)
+    })
+  }
 }

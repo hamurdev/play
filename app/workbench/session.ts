@@ -9,10 +9,27 @@ export class BootError extends Error {
   override name = "BootError"
 }
 
-type Write = (text: string) => void
+export type Write = (text: string) => void
+
+/** What the workbench asks of the runtime; paths are relative to the project. */
+export interface Runtime {
+  mount(files: Record<string, string>): Promise<void>
+  deps(write: Write): Promise<void>
+  install(write: Write): Promise<void>
+  startDev(write: Write): Promise<{ ready: Promise<string> }>
+  stopDev(): Promise<void>
+  read(path: string): Promise<Uint8Array>
+  write(path: string, text: string): Promise<void>
+  mkdir(path: string): Promise<void>
+  rename(from: string, to: string): Promise<void>
+  remove(path: string): Promise<void>
+  list(dir?: string): Promise<string[]>
+  watch(changed: (paths: string[]) => void): () => void
+  teardown(): void
+}
 
 /** The runtime in this tab and the project it runs at `APP_DIR`. */
-export class Session {
+export class Session implements Runtime {
   #dev: VivariProcess | undefined
 
   private constructor(readonly vivari: Vivari) {}
@@ -127,20 +144,28 @@ export class Session {
     return paths.sort()
   }
 
-  async readProject(): Promise<Record<string, Uint8Array>> {
-    const files: Record<string, Uint8Array> = {}
-    for (const path of await this.list()) if (!path.endsWith("/")) files[path] = await this.read(path)
-    return files
+  /** Calls `changed` with the paths that changed outside the generated folders, once they have settled. */
+  watch(changed: (paths: string[]) => void): () => void {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const paths = new Set<string>()
+    const stop = this.vivari.on("fs-change", ({ path }) => {
+      if (!path.startsWith(`${APP_DIR}/`) || !isShown(path.slice(APP_DIR.length + 1))) return
+      paths.add(path.slice(APP_DIR.length + 1))
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        const settled = [...paths]
+        paths.clear()
+        changed(settled)
+      }, 300)
+    })
+    return () => {
+      stop()
+      clearTimeout(timer)
+    }
   }
 
-  /** Calls `changed` once the project's files have settled after a change outside the generated folders. */
-  watch(changed: () => void): void {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    this.vivari.on("fs-change", ({ path }) => {
-      if (!path.startsWith(`${APP_DIR}/`) || !isShown(path.slice(APP_DIR.length + 1))) return
-      clearTimeout(timer)
-      timer = setTimeout(changed, 300)
-    })
+  teardown(): void {
+    this.vivari.teardown()
   }
 }
 

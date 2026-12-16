@@ -46,6 +46,7 @@ export default defineIsland<WorkbenchProps>({
         .join("")}</hamur-select-list></hamur-select-popup></hamur-select-positioner></hamur-select-portal>
     </hamur-select>
     <span class="ml-auto rounded-md border px-2 py-0.5 font-mono text-xs text-muted-foreground">hamur ${escape(version)}</span>
+    <hamur-button><button type="button" data-reset class="${BUTTON}">${icons.reset()}Reset</button></hamur-button>
     <hamur-button disabled><button type="button" data-share disabled class="${BUTTON_PRIMARY}">${icons.link()}Share</button></hamur-button>
   </header>
   <hamur-splitter data-turns class="flex min-h-0 flex-1">
@@ -117,7 +118,7 @@ export default defineIsland<WorkbenchProps>({
   </hamur-toast-portal>
 </hamur-toast>
 <hamur-alert-dialog data-ask class="contents">
-  <hamur-alert-dialog-portal>
+  <hamur-alert-dialog-portal keep-mounted>
     <hamur-alert-dialog-backdrop class="fixed inset-0 z-50 block bg-black/50 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0"></hamur-alert-dialog-backdrop>
     <hamur-alert-dialog-popup class="fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border bg-background p-6 shadow-lg outline-none transition duration-150 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0">
       <div class="grid gap-1.5">
@@ -135,7 +136,7 @@ export default defineIsland<WorkbenchProps>({
   hydrate(el, props) {
     let stop: (() => void) | undefined
     let gone = false
-    void import("../utils/workbench.ts").then(({ startWorkbench }) => {
+    void import("../workbench/index.ts").then(({ startWorkbench }) => {
       if (!gone) stop = startWorkbench(el, props)
     })
     return () => {

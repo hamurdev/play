@@ -19,6 +19,12 @@ interface Target {
   url: string
 }
 
+interface CallFrame {
+  functionName: string
+  url: string
+  location: { lineNumber: number; columnNumber: number }
+}
+
 interface FrameTree {
   frame: { id: string; parentId?: string; url: string }
   childFrames?: FrameTree[]
@@ -43,6 +49,10 @@ export interface Tab {
   evaluateInFrame<T>(match: (url: string) => boolean, expression: string): Promise<T | undefined>
   /** Every frame and attached target, one `<type> <url>` each. */
   frames(): Promise<string[]>
+  /** Runs `source` in every document the tab loads from now on, before the document's own scripts. */
+  addScript(source: string): Promise<void>
+  /** Pauses the tab's main thread and reads where it runs, for a page that answers nothing else; empty when it does not pause either. */
+  stack(): Promise<string[]>
   click(selector: string): Promise<void>
   chord(key: string, modifiers: Modifier[]): Promise<void>
   /** Presses a key that has no text, on the focused element. */
@@ -161,7 +171,7 @@ export async function launchChrome(executable: string): Promise<Chrome> {
 
   const watch = async (sessionId: string) => {
     await Promise.all(
-      ["Runtime.enable", "Log.enable", "Network.enable", "Page.enable"].map((method) =>
+      ["Runtime.enable", "Log.enable", "Network.enable", "Page.enable", "Inspector.enable"].map((method) =>
         send(method, {}, sessionId).catch(() => {}),
       ),
     )
@@ -189,6 +199,10 @@ export async function launchChrome(executable: string): Promise<Chrome> {
         if (target.targetId === params.targetInfo.targetId) target.url = params.targetInfo.url
       return
     }
+    if (method === "Target.targetCrashed") {
+      record(`target ${params.targetId} crashed: ${params.status} (${params.errorCode})`)
+      return
+    }
     if (!sessionId) return
     const source = targets.get(sessionId)
     const where = source ? `[${source.type} ${source.url}]` : "[?]"
@@ -203,6 +217,15 @@ export async function launchChrome(executable: string): Promise<Chrome> {
         record(
           `${where} ${params.entry.level} (${params.entry.source}): ${params.entry.text} ${params.entry.url ?? ""}`,
         )
+        break
+      case "Page.javascriptDialogOpening":
+        record(`${where} ${params.type} dialog open: ${params.message}`)
+        break
+      case "Inspector.targetCrashed":
+        record(`${where} crashed`)
+        break
+      case "Inspector.detached":
+        record(`${where} detached: ${params.reason}`)
         break
       case "Page.frameNavigated":
         record(`${where} ${params.frame.parentId ? "frame" : "main frame"} at ${params.frame.url}`)
@@ -296,6 +319,34 @@ export async function launchChrome(executable: string): Promise<Chrome> {
         async frames() {
           const local = (await localFrames()).map((frame) => `${frame.parentId ? "frame" : "main frame"} ${frame.url}`)
           return [...local, ...[...targets.values()].map((target) => `${target.type} ${target.url}`)]
+        },
+        async addScript(source) {
+          await send("Page.addScriptToEvaluateOnNewDocument", { source }, page)
+        },
+        async stack() {
+          const paused = new Promise<CallFrame[]>((resolve) => {
+            const timer = setTimeout(() => {
+              listeners.delete(listener)
+              resolve([])
+            }, COMMAND_TIMEOUT)
+            const listener = (message: Message) => {
+              if (message.sessionId !== page || message.method !== "Debugger.paused") return
+              clearTimeout(timer)
+              listeners.delete(listener)
+              resolve(message.params.callFrames)
+            }
+            listeners.add(listener)
+          })
+          void send("Debugger.enable", {}, page).catch(() => {})
+          void send("Debugger.pause", {}, page).catch(() => {})
+          const frames = await paused
+          void send("Debugger.resume", {}, page)
+            .then(() => send("Debugger.disable", {}, page))
+            .catch(() => {})
+          return frames.map(
+            ({ functionName, url, location }) =>
+              `${functionName || "(anonymous)"} ${url}:${location.lineNumber + 1}:${location.columnNumber + 1}`,
+          )
         },
         async click(selector) {
           const box = await evaluateIn<{ x: number; y: number } | null>(
