@@ -383,58 +383,87 @@ describe("the runtime's page server", () => {
   })
 })
 
-describe("the runtime's transform cache", () => {
-  const BUN_REVISION = /const BUN_REVISION = "([^"]+)";/.exec(worker)![1]!
-  const region = (name: string) => between(`//#region ${name}\n`, "//#endregion")
-  type Exports = Record<string, unknown>
-  type ModuleSystem = { makeRequire(fromDir: string): (request: string) => Exports }
-  const transforms: string[] = []
-  const { createModuleSystem, fnv1a64, transformCacheFile, transformCacheStats } = new Function(
-    "BUN_REVISION",
-    "bunPluginsActive",
-    "bunPluginResolve",
-    "bunPluginLoad",
-    "findTsconfigCompilerOptions",
-    "jsxOptionsFromTsconfig",
-    "nativeAddonError",
-    "HTMLBundle",
-    "maybePatchEsbuildInProcess",
-    "maybePatchPnpmStoreAliases",
-    "maybePatchLibsqlNative",
-    "maybeTranspileTypeScript",
-    `${[
-      "../runtime/node/vendor/es-module-lexer.js",
-      "../runtime/file-url.js",
-      "../runtime/esm.js",
-      "../runtime/transform-cache.js",
-      "../runtime/module.js",
-    ]
-      .map(region)
-      .join("\n")}
+const BUN_REVISION = /const BUN_REVISION = "([^"]+)";/.exec(worker)![1]!
+const region = (name: string) => between(`//#region ${name}\n`, "//#endregion")
+type Exports = Record<string, unknown>
+type ModuleSystem = {
+  makeRequire(fromDir: string): (request: string) => Exports
+  resolveFilename(request: string, fromDir: string, conditions?: string[]): { builtin: boolean; id: string }
+}
+const transforms: string[] = []
+const { createModuleSystem, fnv1a64, transformCacheFile, transformCacheStats } = new Function(
+  "BUN_REVISION",
+  "bunPluginsActive",
+  "bunPluginResolve",
+  "bunPluginLoad",
+  "findTsconfigCompilerOptions",
+  "jsxOptionsFromTsconfig",
+  "nativeAddonError",
+  "HTMLBundle",
+  "maybePatchEsbuildInProcess",
+  "maybePatchPnpmStoreAliases",
+  "maybePatchLibsqlNative",
+  "maybeTranspileTypeScript",
+  `${[
+    "../runtime/node/vendor/es-module-lexer.js",
+    "../runtime/file-url.js",
+    "../runtime/esm.js",
+    "../runtime/transform-cache.js",
+    "../runtime/module.js",
+  ]
+    .map(region)
+    .join("\n")}
 return { createModuleSystem, fnv1a64, transformCacheFile, transformCacheStats };`,
-  )(
-    BUN_REVISION,
-    () => false,
-    () => null,
-    () => null,
-    () => null,
-    () => ({ jsx: "automatic" }),
-    (file: string) => new Error(file),
-    class {},
-    () => null,
-    () => null,
-    () => null,
-    (_source: string, filename: string) => {
-      transforms.push(filename)
-      return null
-    },
-  ) as {
-    createModuleSystem: (host: Record<string, unknown>) => ModuleSystem
-    fnv1a64: (text: string) => string
-    transformCacheFile: (filename: string, options: unknown, source: string) => string | null
-    transformCacheStats: { hits: number; misses: number; writes: number }
-  }
+)(
+  BUN_REVISION,
+  () => false,
+  () => null,
+  () => null,
+  () => null,
+  () => ({ jsx: "automatic" }),
+  (file: string) => new Error(file),
+  class {},
+  () => null,
+  () => null,
+  () => null,
+  (_source: string, filename: string) => {
+    transforms.push(filename)
+    return null
+  },
+) as {
+  createModuleSystem: (host: Record<string, unknown>) => ModuleSystem
+  fnv1a64: (text: string) => string
+  transformCacheFile: (filename: string, options: unknown, source: string) => string | null
+  transformCacheStats: { hits: number; misses: number; writes: number }
+}
 
+/** One process's loader: a new module registry over `fs`. */
+const moduleSystem = (dir: string, fs: object = nodeFs) =>
+  createModuleSystem({
+    fs,
+    path: nodePath,
+    builtins: {},
+    process: { env: {}, argv: [], cwd: () => dir },
+    globals: {},
+    nodeModules: undefined,
+  })
+
+const dirs: string[] = []
+const project = async (files: Record<string, string>) => {
+  const dir = nodeFs.realpathSync(await mkdtemp(join(tmpdir(), "runtime-patch-")))
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(join(dir, path)), { recursive: true })
+    await Bun.write(join(dir, path), text)
+  }
+  dirs.push(dir)
+  return dir
+}
+
+afterEach(async () => {
+  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
+})
+
+describe("the runtime's transform cache", () => {
   const writes: string[] = []
   const countedFs = {
     ...nodeFs,
@@ -455,35 +484,16 @@ return { createModuleSystem, fnv1a64, transformCacheFile, transformCacheStats };
   const load = (dir: string, file: string) => {
     transforms.length = 0
     writes.length = 0
-    const system = createModuleSystem({
-      fs: countedFs,
-      path: nodePath,
-      builtins: {},
-      process: { env: {}, argv: [], cwd: () => dir },
-      globals: {},
-      nodeModules: undefined,
-    })
-    return { ...system.makeRequire(dir)(join(dir, file)) }
+    return { ...moduleSystem(dir, countedFs).makeRequire(dir)(join(dir, file)) }
   }
   const cached = (dir: string) => {
     const folder = join(dir, "node_modules", ".cache", "vivari")
     return nodeFs.existsSync(folder) ? nodeFs.readdirSync(folder).sort() : []
   }
-  const project = async (files: Record<string, string>) => {
-    const dir = nodeFs.realpathSync(await mkdtemp(join(tmpdir(), "transform-cache-")))
-    for (const [path, text] of Object.entries(files)) {
-      await mkdir(dirname(join(dir, path)), { recursive: true })
-      await Bun.write(join(dir, path), text)
-    }
-    dirs.push(dir)
-    return dir
-  }
-  const dirs: string[] = []
   const scope = globalThis as unknown as Record<string, unknown>
 
-  afterEach(async () => {
+  afterEach(() => {
     delete scope.__vvDebugHook
-    for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
   })
 
   const LIB = {
@@ -576,5 +586,249 @@ return { createModuleSystem, fnv1a64, transformCacheFile, transformCacheStats };
     expect(transforms).toEqual([join(dir, "node_modules/lib/b.js")])
     expect(instrumented).toHaveLength(2)
     expect(cached(dir)).toHaveLength(1)
+  })
+})
+
+describe("the runtime's ESM rewrite", () => {
+  test("an import that names a binding from keeps every binding of its statement", async () => {
+    const dir = await project({
+      "signals.js": "export class NotReadyError extends Error {}\nexport const from = (value) => [value];\n",
+      "server.js": [
+        'import { NotReadyError, from as from$1 } from "./signals.js";',
+        'export { NotReadyError } from "./signals.js";',
+        "export const pending = (error) => error instanceof NotReadyError;",
+        "export const listed = from$1(1);",
+      ].join("\n"),
+    })
+    const server = moduleSystem(dir).makeRequire(dir)(join(dir, "server.js")) as {
+      NotReadyError: new () => Error
+      pending(error: unknown): boolean
+      listed: unknown
+    }
+    expect(server.listed).toEqual([1])
+    expect(server.pending(new server.NotReadyError())).toBe(true)
+    expect(server.pending(new Error())).toBe(false)
+  })
+
+  const ASSIGNED = {
+    "node_modules/ui/package.json": JSON.stringify({
+      name: "ui",
+      exports: { ".": "./index.js", "./reader": "./reader.js" },
+    }),
+    "node_modules/ui/context.js": "export let current = null;\nexport function set(value) {\n  current = value;\n}\n",
+    "node_modules/ui/index.js": 'export { current, set } from "./context.js";\n',
+    "node_modules/ui/reader.js": 'import { current } from "./context.js";\nexport const read = () => current;\n',
+    "entry.js": [
+      'import { current, set } from "ui";',
+      'import { read } from "ui/reader";',
+      "set(1);",
+      "export const seen = [current, read()];",
+    ].join("\n"),
+  }
+  /** What the entry of `dir` sees in a new process's loader. */
+  const seen = (dir: string) => (moduleSystem(dir).makeRequire(dir)(join(dir, "entry.js")) as { seen: unknown }).seen
+
+  test("an import reads a binding its module assigns later, directly or through a re-export", async () => {
+    expect(seen(await project(ASSIGNED))).toEqual([1, 1])
+  })
+
+  test("a load from the transform cache reads the assigned binding too", async () => {
+    const dir = await project(ASSIGNED)
+    seen(dir)
+    const hits = transformCacheStats.hits
+    expect(seen(dir)).toEqual([1, 1])
+    expect(transformCacheStats.hits).toBeGreaterThan(hits)
+  })
+
+  test("a cache entry written before the links were recorded still reads the assigned binding", async () => {
+    const dir = await project(ASSIGNED)
+    seen(dir)
+    const folder = join(dir, "node_modules", ".cache", "vivari")
+    for (const name of nodeFs.readdirSync(folder)) {
+      const file = join(folder, name)
+      const text = nodeFs.readFileSync(file, "utf8")
+      const nl = text.indexOf("\n")
+      const [, kind, meta] = /^\/\/(esm|cjs) (.*)$/.exec(text.slice(0, nl))!
+      const entry = JSON.parse(meta!)
+      delete entry.links
+      nodeFs.writeFileSync(file, `//${kind} ${JSON.stringify(entry)}${text.slice(nl)}`)
+    }
+    expect(seen(dir)).toEqual([1, 1])
+  })
+})
+
+describe("the runtime's Bun.build resolution", () => {
+  const { normalizeBuildOptions } = new Function(
+    `${between("//#region ../runtime/builtins/bun-build.js\n", "/**\n* Expand a Bun naming template")}
+return { normalizeBuildOptions };`,
+  )() as {
+    normalizeBuildOptions: (
+      options: Record<string, unknown>,
+      host: { path: typeof nodePath; cwd: string; env?: Record<string, string> },
+    ) => { config: { exportConditions: string[] } }
+  }
+  const PRODUCTION = { "process.env.NODE_ENV": JSON.stringify("production") }
+  const UI = {
+    "node_modules/ui/package.json": JSON.stringify({
+      name: "ui",
+      exports: {
+        ".": { types: "./index.d.ts", worker: "./server.js", browser: "./client.js", default: "./server.js" },
+        "./store": {
+          node: { default: "./store-server.js" },
+          browser: { development: "./store-dev.js", default: "./store-client.js" },
+          default: "./store-client.js",
+        },
+      },
+    }),
+    "node_modules/ui/server.js": "",
+    "node_modules/ui/client.js": "",
+    "node_modules/ui/store-server.js": "",
+    "node_modules/ui/store-client.js": "",
+    "node_modules/ui/store-dev.js": "",
+  }
+  /** The files `ui` and `ui/store` resolve to in a build with `options`. */
+  const built = async (options: Record<string, unknown>) => {
+    const dir = await project(UI)
+    const { exportConditions } = normalizeBuildOptions(
+      { entrypoints: [join(dir, "entry.js")], ...options },
+      { path: nodePath, cwd: dir },
+    ).config
+    const system = moduleSystem(dir)
+    return ["ui", "ui/store"].map((spec) => basename(system.resolveFilename(spec, dir, exportConditions).id))
+  }
+
+  test.each([
+    ["browser", ["client.js", "store-client.js"]],
+    ["bun", ["server.js", "store-server.js"]],
+    ["node", ["server.js", "store-server.js"]],
+  ])("a %s production build takes the files of its target's conditions", async (target, files) => {
+    expect(await built({ target, define: PRODUCTION })).toEqual(files)
+  })
+
+  test("a browser build is the default target", async () => {
+    expect(await built({ define: PRODUCTION })).toEqual(["client.js", "store-client.js"])
+  })
+
+  test("the build's conditions come before its target's", async () => {
+    expect(await built({ target: "browser", define: PRODUCTION, conditions: ["development"] })).toEqual([
+      "client.js",
+      "store-dev.js",
+    ])
+    expect(await built({ target: "browser", define: PRODUCTION, conditions: "worker" })).toEqual([
+      "server.js",
+      "store-client.js",
+    ])
+  })
+
+  const ENV = {
+    "node_modules/env/package.json": JSON.stringify({
+      name: "env",
+      exports: {
+        "./development": { development: "./true.js", production: "./false.js", default: "./dev-fallback.js" },
+      },
+    }),
+    "node_modules/env/true.js": "export default true;\n",
+    "node_modules/env/false.js": "export default false;\n",
+    "node_modules/env/dev-fallback.js":
+      "const node_env = globalThis.process?.env?.NODE_ENV;\nexport default node_env && !node_env.startsWith('prod');\n",
+  }
+  test.each([
+    ["no NODE_ENV", {}, {}, "true.js"],
+    ["NODE_ENV defined as development", { define: { "process.env.NODE_ENV": '"development"' } }, {}, "true.js"],
+    ["NODE_ENV defined as production", { define: PRODUCTION }, {}, "dev-fallback.js"],
+    ["NODE_ENV production in the environment", {}, { NODE_ENV: "production" }, "dev-fallback.js"],
+    [
+      "NODE_ENV defined as development over production in the environment",
+      { define: { "process.env.NODE_ENV": "'development'" } },
+      { NODE_ENV: "production" },
+      "true.js",
+    ],
+  ])(
+    "a build with %s takes the development condition as Bun's does unless it is production",
+    async (_, options, env, file) => {
+      const dir = await project(ENV)
+      const { exportConditions } = normalizeBuildOptions(
+        { entrypoints: [join(dir, "entry.js")], target: "bun", ...options },
+        { path: nodePath, cwd: dir, env },
+      ).config
+      expect(basename(moduleSystem(dir).resolveFilename("env/development", dir, exportConditions).id)).toBe(file)
+    },
+  )
+
+  test("an empty condition is refused", () => {
+    expect(() =>
+      normalizeBuildOptions(
+        { entrypoints: ["/app/entry.js"], conditions: ["browser", ""] },
+        { path: nodePath, cwd: "/app" },
+      ),
+    ).toThrow("Bun.build({ conditions }) must be a string or an array of non-empty strings")
+  })
+
+  test("the loader keeps its own conditions", async () => {
+    const dir = await project(UI)
+    const system = moduleSystem(dir)
+    expect(basename(system.resolveFilename("ui", dir).id)).toBe("server.js")
+  })
+})
+
+describe("the runtime's Bun.build bindings", () => {
+  const { createBunBuild, transformCacheStats: buildCache } = new Function(
+    "BUN_REVISION",
+    "wyhash",
+    `${["../runtime/node/vendor/es-module-lexer.js", "../runtime/esm.js", "../runtime/transform-cache.js"].map(region).join("\n")}
+${between("//#region ../runtime/builtins/bun-build.js\n", "const LIVE_RELOAD_CLIENT")}
+return { createBunBuild, transformCacheStats };`,
+  )(BUN_REVISION, () => 0) as {
+    createBunBuild: (host: Record<string, unknown>) => {
+      build(options: Record<string, unknown>): Promise<{
+        success: boolean
+        logs: { message: string }[]
+        outputs: { text(): Promise<string> }[]
+      }>
+    }
+    transformCacheStats: { hits: number }
+  }
+  const UI = {
+    "node_modules/ui/package.json": JSON.stringify({
+      name: "ui",
+      exports: { ".": "./index.js", "./reader": "./reader.js" },
+    }),
+    "node_modules/ui/context.js": "export var current = null;\nexport function set(value) {\n  current = value;\n}\n",
+    "node_modules/ui/index.js": 'export { current, set } from "./context.js";\n',
+    "node_modules/ui/reader.js": 'import { current } from "./context.js";\nexport const read = () => current;\n',
+    "entry.js": [
+      'import { current, set } from "ui";',
+      'import { read } from "ui/reader";',
+      "set(1);",
+      "export const seen = [current, read()];",
+    ].join("\n"),
+  }
+  /** What the entry of `dir` exports once a bun build of it runs. */
+  const run = async (dir: string) => {
+    const system = moduleSystem(dir)
+    const { build } = createBunBuild({
+      lazy: (name: string) => (name === "path" ? nodePath : nodeFs),
+      process: { cwd: () => dir },
+      warn: () => {},
+      resolveFrom: (spec: string, fromDir: string, conditions?: string[]) =>
+        system.resolveFilename(spec, fromDir, conditions),
+    })
+    const result = await build({ entrypoints: [join(dir, "entry.js")], target: "bun", format: "cjs" })
+    expect(result.logs.map((log) => log.message)).toEqual([])
+    const module = { exports: {} as Record<string, unknown> }
+    new Function("module", await result.outputs[0]!.text())(module)
+    return module.exports
+  }
+
+  test("two specifiers of one package share its module, and an import reads a binding its module assigns later", async () => {
+    expect((await run(await project(UI))).seen).toEqual([1, 1])
+  })
+
+  test("a build from the transform cache reads the assigned binding too", async () => {
+    const dir = await project(UI)
+    await run(dir)
+    const hits = buildCache.hits
+    expect((await run(dir)).seen).toEqual([1, 1])
+    expect(buildCache.hits).toBeGreaterThan(hits)
   })
 })
