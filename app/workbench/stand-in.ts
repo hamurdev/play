@@ -1,3 +1,4 @@
+import { DevLife } from "./boot.ts"
 import type { Runtime } from "./session.ts"
 
 const encoder = new TextEncoder()
@@ -7,6 +8,8 @@ export class StandIn implements Runtime {
   readonly files = new Map<string, Uint8Array>()
   readonly dirs = new Set<string>()
   readonly calls: string[] = []
+  /** The last `hamur dev`, moved on by the test. */
+  dev: DevLife | undefined
 
   constructor(files: Record<string, string>) {
     for (const [path, text] of Object.entries(files)) this.put(path, text)
@@ -31,9 +34,13 @@ export class StandIn implements Runtime {
   async deps() {}
   async install() {}
   async startDev() {
-    return { ready: Promise.resolve("") }
+    this.calls.push("startDev")
+    return (this.dev = new DevLife())
   }
-  async stopDev() {}
+  async stopDev() {
+    this.calls.push("stopDev")
+    this.dev?.set({ kind: "stopped" })
+  }
   async read(path: string) {
     this.calls.push(`read ${path}`)
     const bytes = this.files.get(path)
@@ -73,5 +80,7 @@ export class StandIn implements Runtime {
   watch() {
     return () => {}
   }
-  teardown() {}
+  teardown() {
+    this.calls.push("teardown")
+  }
 }

@@ -228,6 +228,13 @@ export class DraftWriter {
     }
   }
 
+  /** Writes what is scheduled, and nothing after it. */
+  close(): Promise<void> {
+    const flushed = this.flush()
+    this.#stopped = true
+    return flushed
+  }
+
   /** Deletes the record and writes no other. */
   async reset(): Promise<void> {
     this.#stopped = true

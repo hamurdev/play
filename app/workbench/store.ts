@@ -1,4 +1,5 @@
 import { BOOT_STEPS, type BootStep } from "../../shared/boot.ts"
+import type { DevState } from "./boot.ts"
 
 export type StepState = "waiting" | "running" | "done" | "failed"
 
@@ -13,6 +14,7 @@ export interface Tab {
 export interface PlayState {
   boot: { step: BootStep; state: StepState; ms?: number; detail?: string }[]
   error?: string
+  dev: DevState
   tabs: Tab[]
   active?: string
   expanded: ReadonlySet<string>
@@ -28,6 +30,7 @@ export interface Store {
 export function createStore(): Store {
   let state: PlayState = {
     boot: BOOT_STEPS.map((step) => ({ step, state: "waiting" })),
+    dev: { kind: "starting" },
     tabs: [],
     expanded: new Set(),
     preview: { path: "/", live: false },

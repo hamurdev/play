@@ -10,6 +10,7 @@ test("the boot errors read as the status line shows them", () => {
     bootError.install(1),
     bootError.devExited(1),
     bootError.devTimeout(),
+    bootError.previewTimeout(),
   ]).toEqual([
     "This browser does not isolate the page, so the playground cannot run here.",
     "The runtime did not start: ERR_BOOT_TIMEOUT: the kernel did not report ready",
@@ -18,6 +19,7 @@ test("the boot errors read as the status line shows them", () => {
     "bun install failed with exit code 1; its output is below.",
     "hamur dev stopped with exit code 1; its output is below.",
     "hamur dev did not answer on port 3000 within 60 s; its output is below.",
+    "The preview did not load within 30 s; Retry loads it again.",
   ])
 })
 
