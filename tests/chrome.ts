@@ -51,6 +51,8 @@ export interface Tab {
   frames(): Promise<string[]>
   /** Runs `source` in every document the tab loads from now on, before the document's own scripts. */
   addScript(source: string): Promise<void>
+  /** Runs none of the documents' own scripts from now on, as before a page's scripts ran; `evaluate` still works. */
+  disableScripts(): Promise<void>
   /** Pauses the tab's main thread and reads where it runs, for a page that answers nothing else; empty when it does not pause either. */
   stack(): Promise<string[]>
   click(selector: string): Promise<void>
@@ -322,6 +324,9 @@ export async function launchChrome(executable: string): Promise<Chrome> {
         },
         async addScript(source) {
           await send("Page.addScriptToEvaluateOnNewDocument", { source }, page)
+        },
+        async disableScripts() {
+          await send("Emulation.setScriptExecutionDisabled", { value: true }, page)
         },
         async stack() {
           const paused = new Promise<CallFrame[]>((resolve) => {
