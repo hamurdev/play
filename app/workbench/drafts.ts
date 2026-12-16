@@ -30,12 +30,16 @@ const STORE = "drafts"
 /** The first form of a draft, a diff of one framework's project in `localStorage`, read once into its record. */
 export const legacyDraftKey = (framework: string) => `hamur-play:draft:${framework}`
 
-/** `<framework>` for a base project, `<framework>:link:<SHA-256 hex of the hash>` for a share link. */
-export async function draftKey(framework: string, linkHash?: string): Promise<string> {
-  if (linkHash === undefined) return framework
+/**
+ * `<framework>` for a base project, `<framework>:import:<owner>/<repo>/<sha>/<dir>` for an import, and either followed by
+ * `:link:<SHA-256 hex of the hash>` for a share link on it.
+ */
+export async function draftKey(framework: string, linkHash?: string, imported?: string): Promise<string> {
+  const key = imported === undefined ? framework : `${framework}:import:${imported}`
+  if (linkHash === undefined) return key
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(linkHash))
   const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("")
-  return `${framework}:link:${hex}`
+  return `${key}:link:${hex}`
 }
 
 const isRecordOf = (value: unknown, valid: (text: unknown) => boolean): boolean =>

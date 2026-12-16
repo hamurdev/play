@@ -43,6 +43,13 @@ describe("share links", () => {
     expect((await decodeLink(href)).framework).toBe("html")
   })
 
+  test("a link on an import is made on the import's path at its commit, with no framework query", async () => {
+    const at = "https://play.hamur.dev/github/productdevbook/hamur/tree/0123abc/examples/react-basic"
+    const href = await encodeLink({ framework: "react", version: "0.2.0", files: { "app/a.ts": "a" } }, at)
+    expect(href).toStartWith(`${at}#v=0.2.0&files=`)
+    expect((await decodeLink(href)).files).toEqual({ "app/a.ts": "a" })
+  })
+
   test("null deletes a file of the base project", async () => {
     const href = await encodeLink({ framework: "html", version: "0.2.0", files: { "server/hello.ts": null } })
     expect((await decodeLink(href)).files).toEqual({ "server/hello.ts": null })

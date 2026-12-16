@@ -1,6 +1,7 @@
 import { defineIsland } from "@hamur/adapter-html"
 import { Icon } from "@hamur/icon/html"
 import { BOOT_STEPS, STEP_LABELS } from "../../shared/boot.ts"
+import type { GitHubSource } from "../../shared/github.ts"
 import { escapeHtml } from "../../shared/html.ts"
 import { FILE_KINDS, type FileKind } from "../../shared/tree.ts"
 import { BADGES, type Badge } from "../workbench/status.ts"
@@ -12,6 +13,7 @@ export interface WorkbenchProps {
   frameworks: string[]
   framework: string
   notes: string[]
+  github?: GitHubSource
 }
 
 const icon = (name: string, size = "size-4") => Icon({ name: `lucide:${name}`, class: `${size} shrink-0` })

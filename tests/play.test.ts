@@ -2,8 +2,10 @@ import { afterAll, expect, test } from "bun:test"
 import { createPage, setup, url } from "hamur/test"
 import { LAYOUT_KEY } from "../app/workbench/layout.ts"
 import type { TransformCacheReport } from "../app/workbench/session.ts"
+import { GITHUB_API, importError } from "../shared/github.ts"
 import { isShown } from "../shared/project.ts"
 import { findChrome, launchChrome, type Chrome, type ColorScheme, type Tab } from "./chrome.ts"
+import { GITHUB_ORIGINS, gitHubStandIn, rateLimited, type Repository, type StandIn } from "./github.ts"
 
 setup({ browser: true, setupTimeout: 300_000 })
 
@@ -161,7 +163,7 @@ async function printBoot(tab: Tab, label: string): Promise<void> {
 }
 
 /** Prints what the page, its frames and workers did, and keeps it under test-results/ for the run's artifact. */
-async function report(tab: Tab, scheme: ColorScheme, error: unknown): Promise<void> {
+async function report(tab: Tab, label: string, error: unknown): Promise<void> {
   const read = <T>(work: Promise<T>) => work.catch((failure: unknown) => `(unreadable: ${message(failure)})`)
   const lines = [`The playground test failed: ${message(error)}`]
   const answers = await tab.evaluate("1").then(
@@ -196,7 +198,7 @@ async function report(tab: Tab, scheme: ColorScheme, error: unknown): Promise<vo
   lines.push("Console, errors and requests:", ...tab.events)
   const text = lines.join("\n")
   console.error(text)
-  await Bun.write(`${RESULTS}/play-${scheme}.log`, text)
+  await Bun.write(`${RESULTS}/play-${label}.log`, text)
 }
 
 const selectedFile = 'document.querySelector(\'hamur-tree-item[aria-selected="true"]\')?.dataset.path ?? ""'
@@ -756,3 +758,93 @@ for (const scheme of ["light", "dark"] as const)
     },
     600_000,
   )
+
+const HTML_BASIC = "examples/html-basic"
+
+/** Opens `path` with GitHub's two hosts answered by `github`, and waits for the line the boot stopped with. */
+async function refusal(path: string, github: StandIn): Promise<string> {
+  const tab = await chrome!.open(1440, 900)
+  await tab.route(GITHUB_ORIGINS, (asked) => github.answer(asked))
+  await tab.navigate(url(path))
+  return until(
+    "the import was not refused",
+    async () =>
+      (await tab.evaluate<string>('document.querySelector("[data-status-error]")?.textContent ?? ""')) || undefined,
+  )
+}
+
+test.skipIf(!executable)(
+  "an import of examples/html-basic of productdevbook/hamur runs from GitHub's two hosts, and a refused one says why",
+  async () => {
+    const fixture = (await Bun.file(`${import.meta.dir}/fixtures/html-basic.json`).json()) as {
+      commit: string
+      files: Record<string, string>
+    }
+    const repository: Repository = { owner: "productdevbook", repo: "hamur", ...fixture }
+    const heading = /<h1[^>]*>([^<]*)<\/h1>/.exec(fixture.files[`${HTML_BASIC}/${PAGE}`]!)?.[1]?.trim()
+    expect(heading).toBeTruthy()
+    const github = gitHubStandIn(repository)
+
+    chrome = await launchChrome(executable!)
+    const tab = await chrome.open(1440, 900)
+    await tab.route(GITHUB_ORIGINS, (asked) => github.answer(asked))
+    try {
+      await tab.navigate(url(`/github/productdevbook/hamur/${HTML_BASIC}`))
+      await until("the import did not replace the URL by its commit's", async () =>
+        (await tab.evaluate<string>("location.pathname")) ===
+        `/github/productdevbook/hamur/tree/${fixture.commit}/${HTML_BASIC}`
+          ? true
+          : undefined,
+      )
+      expect(github.asked.filter((asked) => asked.startsWith(GITHUB_API))).toEqual([
+        `${GITHUB_API}/repos/productdevbook/hamur/commits/HEAD`,
+        `${GITHUB_API}/repos/productdevbook/hamur/git/trees/tree-of-${fixture.commit}?recursive=1`,
+      ])
+      await until("the import did not reach ready", () => tab.evaluate<boolean>(READY), 480_000)
+      await until("the preview did not show the example's <h1>", async () =>
+        (await tab.evaluateInFrame<string>(isPreview, 'document.querySelector("h1")?.textContent?.trim() ?? ""')) ===
+        heading
+          ? true
+          : undefined,
+      )
+      const output = await tab.evaluate<string>(OUTPUT)
+      expect(output).not.toContain("Refused")
+      expect(output).not.toContain("HAMUR_E")
+      expect(tab.events.filter((line) => /github(usercontent)?\.com/.test(line) && / failed /.test(line))).toEqual([])
+
+      await tab.click("[data-share]")
+      const link = await until(
+        "Share gave no link on the import",
+        async () => (await tab.evaluate<string>('document.querySelector("[data-share-link]").value')) || undefined,
+      )
+      expect(link.startsWith(`${url(`/github/productdevbook/hamur/tree/${fixture.commit}/${HTML_BASIC}`)}#v=`)).toBe(
+        true,
+      )
+    } catch (error) {
+      await report(tab, "import", error).catch((failure: unknown) =>
+        console.error(`The report failed too: ${message(failure)}`),
+      )
+      throw error
+    } finally {
+      await tab
+        .screenshot()
+        .then((png) => Bun.write(`${RESULTS}/play-import.png`, png))
+        .catch(() => {})
+    }
+    await tab.navigate("about:blank")
+
+    expect(
+      await refusal(`/github/productdevbook/hamur/tree/${fixture.commit}/examples`, gitHubStandIn(repository)),
+    ).toBe('examples is not a Hamur app: it has no hamur.config.ts and no "hamur" in package.json')
+    const reset = new Date(Date.now() + 40 * 60_000)
+    expect(
+      await refusal(
+        `/github/productdevbook/hamur/${HTML_BASIC}`,
+        gitHubStandIn(repository, () => rateLimited(reset)),
+      ),
+    ).toBe(importError.rateLimited(reset))
+    await chrome.close()
+    chrome = undefined
+  },
+  600_000,
+)

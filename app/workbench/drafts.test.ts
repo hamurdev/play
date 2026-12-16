@@ -47,6 +47,16 @@ describe("draft keys", () => {
       "html:link:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
     )
   })
+
+  test("an import's key names its folder at its commit, and a link on it adds its hash", async () => {
+    const imported = "productdevbook/hamur/0123abc/examples/html-basic"
+    expect(await draftKey("html", undefined, imported)).toBe(
+      "html:import:productdevbook/hamur/0123abc/examples/html-basic",
+    )
+    expect(await draftKey("vue", "abc", imported)).toBe(
+      "vue:import:productdevbook/hamur/0123abc/examples/html-basic:link:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    )
+  })
 })
 
 describe("the project a page starts with", () => {
