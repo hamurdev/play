@@ -7,6 +7,8 @@ setup({ browser: true, setupTimeout: 300_000 })
 
 const EDITED = "Edited in the playground"
 const EDIT = `export default function Home(): string { return "<h1>${EDITED}</h1>" }`
+const LINK_EDITED = "Edited on a share link"
+const LINK_EDIT = `export default function Home(): string { return "<h1>${LINK_EDITED}</h1>" }`
 const PAGE = "app/pages/index.ts"
 const RESULTS = `${import.meta.dir}/../test-results`
 const executable = findChrome()
@@ -126,6 +128,59 @@ async function parts(tab: Tab, base: Record<string, string>): Promise<void> {
   )
 }
 
+const FILES_DONE = 'document.querySelector(\'[data-step="files"]\')?.dataset.state === "done"'
+const UNSAVED = "// typed and not saved"
+
+/** Leaves the page by a full load, so that the next navigation to a share link is not a change of the hash only. */
+const leave = (tab: Tab) => tab.navigate(url("/deps/index.json"))
+
+async function replaceText(tab: Tab, text: string, save: boolean): Promise<void> {
+  await tab.click(".cm-content")
+  await tab.chord("a", ["Control"])
+  await tab.insertText(text)
+  if (save) await tab.chord("s", ["Control"])
+}
+
+async function opened(tab: Tab, href: string, what: string, has: (text: string) => boolean): Promise<string> {
+  await leave(tab)
+  await tab.navigate(href)
+  await until(`${what}: the files step did not end`, () => tab.evaluate<boolean>(FILES_DONE))
+  return until(what, async () => {
+    const text = await tab.evaluate<string>(editorText)
+    return has(text) ? text : undefined
+  })
+}
+
+/** An edit and a reload, a share link's own draft, and Reset. */
+async function drafts(tab: Tab, link: string, heading: string): Promise<void> {
+  await replaceText(tab, `${EDIT}\n${UNSAVED}`, false)
+  await Bun.sleep(1000)
+  await opened(tab, url("/"), "the unsaved edit after a reload", (text) => text.includes(UNSAVED))
+  expect(await tab.evaluate<string>(activeTab)).toBe(PAGE)
+  expect(
+    await tab.evaluate<string>("document.querySelector('hamur-tabs-tab button[aria-selected=\"true\"]').textContent"),
+  ).toEndWith(" •")
+
+  const onLink = await opened(tab, link, "the share link's edit", (text) => text.includes(EDITED))
+  expect(onLink).not.toContain(UNSAVED)
+  await replaceText(tab, LINK_EDIT, true)
+  await Bun.sleep(1000)
+  await opened(tab, link, "the edit on the share link after a reload", (text) => text.includes(LINK_EDITED))
+  const own = await opened(tab, url("/"), "the base project's draft", (text) => text.includes(UNSAVED))
+  expect(own).not.toContain(LINK_EDITED)
+
+  await tab.click("[data-reset]")
+  await until("Reset did not ask", () =>
+    tab.evaluate<boolean>('document.querySelector("[data-ask-action]")?.checkVisibility() === true'),
+  )
+  await tab.click("[data-ask-action]")
+  await until("Reset did not give the base project", async () => {
+    if (!(await tab.evaluate<boolean>(FILES_DONE))) return undefined
+    const text = await tab.evaluate<string>(editorText)
+    return text.includes(heading) && !text.includes(EDITED) ? true : undefined
+  })
+}
+
 async function playground(tab: Tab, base: Record<string, string>, heading: string): Promise<string> {
   await tab.navigate(url("/"))
   await until("the boot steps did not reach ready", () =>
@@ -190,6 +245,7 @@ for (const scheme of ["light", "dark"] as const)
       let link: string
       try {
         link = await playground(tab, base, heading!)
+        await drafts(tab, link, heading!)
       } catch (error) {
         await report(tab, scheme, error).catch((failure: unknown) =>
           console.error(`The report failed too: ${message(failure)}`),

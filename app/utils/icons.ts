@@ -25,5 +25,6 @@ export const icons = {
       '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
       size,
     ),
+  reset: (size?: string) => svg('<path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.7"/><path d="M4 4v4.7h4.7"/>', size),
   terminal: (size?: string) => svg('<path d="m5 8 4 4-4 4M12 16h7"/>', size),
 }

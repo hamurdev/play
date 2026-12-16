@@ -46,6 +46,7 @@ export default defineIsland<WorkbenchProps>({
         .join("")}</hamur-select-list></hamur-select-popup></hamur-select-positioner></hamur-select-portal>
     </hamur-select>
     <span class="ml-auto rounded-md border px-2 py-0.5 font-mono text-xs text-muted-foreground">hamur ${escape(version)}</span>
+    <hamur-button><button type="button" data-reset class="${BUTTON}">${icons.reset()}Reset</button></hamur-button>
     <hamur-button disabled><button type="button" data-share disabled class="${BUTTON_PRIMARY}">${icons.link()}Share</button></hamur-button>
   </header>
   <hamur-splitter data-turns class="flex min-h-0 flex-1">
@@ -135,7 +136,7 @@ export default defineIsland<WorkbenchProps>({
   hydrate(el, props) {
     let stop: (() => void) | undefined
     let gone = false
-    void import("../utils/workbench.ts").then(({ startWorkbench }) => {
+    void import("../workbench/index.ts").then(({ startWorkbench }) => {
       if (!gone) stop = startWorkbench(el, props)
     })
     return () => {

@@ -1,6 +1,6 @@
 import { island, useHead } from "@hamur/adapter-html"
 import pkg from "../../package.json"
-import { FRAMEWORKS } from "../../frameworks.ts"
+import { FRAMEWORKS } from "../../shared/frameworks.ts"
 import Workbench from "../islands/Workbench.ts"
 
 export const meta = { hydrate: "islands" }

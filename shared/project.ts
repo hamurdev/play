@@ -28,28 +28,23 @@ export function applyLink(
 /** The files a share link carries: what differs from the base project, less the lockfiles and the files that are not UTF-8. */
 export function linkFiles(
   base: Record<string, string>,
-  project: Record<string, Uint8Array>,
+  project: ReadonlyMap<string, string>,
+  binary: ReadonlySet<string> = new Set(),
 ): { files: Record<string, string | null>; leftOut: string[] } {
   const files: Record<string, string | null> = {}
   const leftOut: string[] = []
-  const decoder = new TextDecoder("utf-8", { fatal: true })
-  for (const path of Object.keys(project).sort()) {
+  for (const path of [...project.keys(), ...binary].sort()) {
     const name = path.slice(path.lastIndexOf("/") + 1)
     if ((LOCKFILES as readonly string[]).includes(name)) {
       if (path in base) continue
       leftOut.push(`${path} (lockfile)`)
       continue
     }
-    let text: string
-    try {
-      text = decoder.decode(project[path])
-    } catch {
-      leftOut.push(`${path} (binary)`)
-      continue
-    }
-    if (base[path] !== text) files[path] = text
+    const text = project.get(path)
+    if (text === undefined) leftOut.push(`${path} (binary)`)
+    else if (base[path] !== text) files[path] = text
   }
-  for (const path of Object.keys(base).sort()) if (!(path in project)) files[path] = null
+  for (const path of Object.keys(base).sort()) if (!project.has(path) && !binary.has(path)) files[path] = null
   return { files, leftOut }
 }
 

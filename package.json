@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "hamur dev",
     "build": "hamur build . --preset cloudflare",
-    "check": "bun fmt --check . && hamur typecheck && bun test ./shared ./server ./scripts",
+    "check": "bun fmt --check . && hamur typecheck && bun test ./shared ./server ./scripts ./app/workbench",
     "snapshot": "bun scripts/snapshot.ts",
     "postinstall": "hamur typegen && bun scripts/runtime.ts"
   },
