@@ -52,15 +52,15 @@ const tab = (kind: FileKind) =>
 const frameworkItem = (name: string) =>
   `<hamur-select-item value="${escapeHtml(name)}" class="${MENU_ITEM}"><hamur-select-item-indicator class="flex size-4 items-center justify-center">${icon("check")}</hamur-select-item-indicator><hamur-select-item-text>${escapeHtml(name)}</hamur-select-item-text></hamur-select-item>`
 
-const BADGE_ICONS: Record<Badge, string> = {
-  starting: icon("loader-circle", "size-3.5 animate-spin"),
-  installing: icon("loader-circle", "size-3.5 animate-spin"),
-  ready: icon("circle-check", "size-3.5 text-emerald-500"),
-  stopped: icon("circle-x", "size-3.5 text-destructive"),
+const BADGE_ICONS: Record<Badge, [string, string]> = {
+  starting: ["loader-circle", "size-3.5 animate-spin"],
+  installing: ["loader-circle", "size-3.5 animate-spin"],
+  ready: ["circle-check", "size-3.5 text-emerald-500"],
+  stopped: ["circle-x", "size-3.5 text-destructive"],
 }
 
 const badge = (name: Badge) =>
-  `<span class="hidden items-center gap-1.5 group-data-[status=${name}]/status:inline-flex">${BADGE_ICONS[name]}${BADGES[name]}</span>`
+  `<span class="hidden items-center gap-1.5 group-data-[status=${name}]/status:inline-flex">${icon(...BADGE_ICONS[name])}${BADGES[name]}</span>`
 
 const viewSwitch = () =>
   `<hamur-segment-group data-view-switch value="code" aria-label="Panel" class="flex shrink-0 items-center gap-0.5 rounded-md bg-muted p-0.5 lg:hidden"><hamur-segment-group-item value="code" class="${SEGMENT}">Code</hamur-segment-group-item><hamur-segment-group-item value="preview" class="${SEGMENT}">Preview</hamur-segment-group-item></hamur-segment-group>`
