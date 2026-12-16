@@ -59,33 +59,47 @@ export function isDraftRecord(value: unknown): value is DraftRecord {
   )
 }
 
-const done = <T>(request: IDBRequest<T>): Promise<T> =>
-  new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error)
+/** Runs one request in a transaction of its own, committed at once, and resolves when the transaction has committed. */
+function request<T>(
+  db: IDBDatabase,
+  mode: IDBTransactionMode,
+  make: (store: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(STORE, mode)
+    const sent = make(transaction.objectStore(STORE))
+    // A page frozen in the back/forward cache cannot commit a transaction it left to auto-commit, and that one blocks every other page's.
+    transaction.commit()
+    transaction.oncomplete = () => resolve(sent.result)
+    transaction.onabort = () => reject(transaction.error ?? sent.error)
   })
+}
 
 /** The drafts of this browser in IndexedDB; undefined when the browser refuses it (a private window). */
 export async function openDrafts(): Promise<DraftStore | undefined> {
   let db: IDBDatabase
   try {
-    const request = indexedDB.open(DATABASE, 1)
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE)
-    db = await done(request)
+    db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const opening = indexedDB.open(DATABASE, 1)
+      opening.onupgradeneeded = () => opening.result.createObjectStore(STORE)
+      opening.onsuccess = () => resolve(opening.result)
+      opening.onerror = () => reject(opening.error)
+      opening.onblocked = () => reject(new Error(`${DATABASE} is held open at an older version by another page.`))
+    })
   } catch {
     return undefined
   }
-  const store = (mode: IDBTransactionMode) => db.transaction(STORE, mode).objectStore(STORE)
+  db.onversionchange = () => db.close()
   return {
     async get(key) {
-      const value: unknown = await done(store("readonly").get(key))
+      const value: unknown = await request(db, "readonly", (store) => store.get(key))
       return isDraftRecord(value) ? value : undefined
     },
     async put(key, record) {
-      await done(store("readwrite").put(record, key))
+      await request(db, "readwrite", (store) => store.put(record, key))
     },
     async delete(key) {
-      await done(store("readwrite").delete(key))
+      await request(db, "readwrite", (store) => store.delete(key))
     },
   }
 }

@@ -38,6 +38,74 @@ async function until<T>(what: string, read: () => Promise<T | undefined>, timeou
   }
 }
 
+/** Logs, as `[trace]` console lines, the drafts store's IndexedDB calls, the confirm dialog's open changes and presses, the boot steps and the page's hide and show. */
+const TRACE = `(() => {
+  const log = (...parts) => console.debug("[trace]", Math.round(performance.now()) + " ms", ...parts)
+  const short = (key) => String(key).replace(/:link:([0-9a-f]{8})[0-9a-f]+$/, ":link:$1…")
+  const watch = (request, what) => {
+    log("idb", what)
+    request.addEventListener("success", () => log("idb", what, "succeeded"))
+    request.addEventListener("error", () => log("idb", what, "failed:", String(request.error)))
+    request.addEventListener("blocked", () => log("idb", what, "blocked"))
+    return request
+  }
+  const open = IDBFactory.prototype.open
+  IDBFactory.prototype.open = function (name, version) {
+    const request = watch(open.call(this, name, version), "open " + name + " v" + version)
+    request.addEventListener("success", () =>
+      request.result.addEventListener("versionchange", () => log("idb", "versionchange on " + name)),
+    )
+    return request
+  }
+  const transaction = IDBDatabase.prototype.transaction
+  IDBDatabase.prototype.transaction = function (...args) {
+    const created = transaction.apply(this, args)
+    const what = "transaction " + created.mode
+    created.addEventListener("complete", () => log("idb", what, "complete"))
+    created.addEventListener("abort", () => log("idb", what, "aborted:", String(created.error)))
+    return created
+  }
+  const close = IDBDatabase.prototype.close
+  IDBDatabase.prototype.close = function () {
+    log("idb", "close " + this.name)
+    return close.call(this)
+  }
+  for (const [name, keyAt] of [["get", 0], ["delete", 0], ["put", 1]]) {
+    const call = IDBObjectStore.prototype[name]
+    IDBObjectStore.prototype[name] = function (...args) {
+      return watch(call.apply(this, args), name + " " + short(args[keyAt]))
+    }
+  }
+  const describe = (node) =>
+    node instanceof Element
+      ? node.localName + (node.hasAttribute("data-ask-action") ? "[data-ask-action]" : "") + ' "' + (node.textContent ?? "").trim().slice(0, 30) + '"'
+      : String(node)
+  document.addEventListener(
+    "openchange",
+    (event) => {
+      if (!(event.target instanceof Element) || !event.target.matches("[data-ask]")) return
+      const { value, details } = event.detail
+      log("dialog openchange", value, details?.reason, details?.event ? details.event.type + " on " + describe(details.event.target) : "")
+    },
+    true,
+  )
+  for (const type of ["pointerdown", "click"])
+    document.addEventListener(
+      type,
+      (event) => {
+        if (event.target instanceof Element && event.target.closest("hamur-alert-dialog-popup"))
+          log("dialog", type, "on", describe(event.target), "at", event.clientX, event.clientY)
+      },
+      true,
+    )
+  addEventListener("pagehide", (event) => log("pagehide", event.persisted ? "into the back/forward cache" : ""))
+  addEventListener("pageshow", (event) => log("pageshow", event.persisted ? "from the back/forward cache" : ""))
+  new MutationObserver((records) => {
+    for (const { target } of records)
+      if (target instanceof HTMLElement && target.dataset.step) log("step", target.dataset.step, target.dataset.state ?? "waiting")
+  }).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-state"] })
+})()`
+
 const OUTPUT = 'document.querySelector("[data-output]")?.textContent ?? ""'
 const HYDRATED = 'document.readyState === "complete" && typeof history.state?.hamurKey === "string"'
 const STATUS = `[...document.querySelectorAll("[data-step]")]
@@ -45,23 +113,66 @@ const STATUS = `[...document.querySelectorAll("[data-step]")]
   .concat(document.querySelector("[data-status-error]")?.hidden === false ? [document.querySelector("[data-status-error]").textContent] : [])
   .join(", ")`
 
+const DIALOG = `JSON.stringify((() => {
+  const attributes = (element) =>
+    element
+      ? [...element.attributes].filter(({ name }) => name !== "class" && name !== "style").map(({ name, value }) => (value ? name + "=" + value : name)).join(" ")
+      : "(none)"
+  const action = document.querySelector("[data-ask-action]")
+  return {
+    open: document.querySelector("[data-ask]")?.handle?.isOpen,
+    portal: attributes(document.querySelector("hamur-alert-dialog-portal")),
+    popup: attributes(document.querySelector("hamur-alert-dialog-popup")),
+    action: action && { text: action.textContent, visible: action.checkVisibility(), attributes: attributes(action) },
+  }
+})())`
+
+const DRAFT_KEYS = `new Promise((resolve) => {
+  const opening = indexedDB.open("hamur-play")
+  opening.onupgradeneeded = () => opening.transaction.abort()
+  opening.onerror = () => resolve("(none: " + opening.error + ")")
+  opening.onsuccess = () => {
+    const db = opening.result
+    const keys = db.transaction("drafts").objectStore("drafts").getAllKeys()
+    keys.onsuccess = () => {
+      db.close()
+      resolve(keys.result.join(", ") || "(none)")
+    }
+  }
+})`
+
 /** Prints what the page, its frames and workers did, and keeps it under test-results/ for the run's artifact. */
 async function report(tab: Tab, scheme: ColorScheme, error: unknown): Promise<void> {
   const read = <T>(work: Promise<T>) => work.catch((failure: unknown) => `(unreadable: ${message(failure)})`)
-  const lines = [
-    `The playground test failed: ${message(error)}`,
-    `Preview iframe src: ${await read(tab.evaluate<string>('document.querySelector("iframe[data-preview]")?.src ?? "(no iframe)"'))}`,
-    `Status: ${await read(tab.evaluate<string>(STATUS))}`,
-    "Frames and targets:",
-    ...(await tab.frames().catch((failure: unknown) => [`(unreadable: ${message(failure)})`])).map(
-      (frame) => `  ${frame}`,
-    ),
-    `Preview document: ${await read(tab.evaluateInFrame(isPreview, "document.documentElement.outerHTML.slice(0, 4000)"))}`,
-    "Output:",
-    String(await read(tab.evaluate<string>(OUTPUT))),
-    "Console, errors and requests:",
-    ...tab.events,
-  ]
+  const lines = [`The playground test failed: ${message(error)}`]
+  const answers = await tab.evaluate("1").then(
+    () => true,
+    () => false,
+  )
+  if (answers)
+    lines.push(
+      `Preview iframe src: ${await read(tab.evaluate<string>('document.querySelector("iframe[data-preview]")?.src ?? "(no iframe)"'))}`,
+      `Status: ${await read(tab.evaluate<string>(STATUS))}`,
+      `Confirm dialog: ${await read(tab.evaluate<string>(DIALOG))}`,
+      `Draft records: ${await read(tab.evaluate<string>(DRAFT_KEYS))}`,
+      "Frames and targets:",
+      ...(await tab.frames().catch((failure: unknown) => [`(unreadable: ${message(failure)})`])).map(
+        (frame) => `  ${frame}`,
+      ),
+      `Preview document: ${await read(tab.evaluateInFrame(isPreview, "document.documentElement.outerHTML.slice(0, 4000)"))}`,
+      "Output:",
+      String(await read(tab.evaluate<string>(OUTPUT))),
+    )
+  else {
+    const stack = await tab.stack()
+    lines.push(
+      "The page answers nothing. Its main thread was at:",
+      ...(stack.length
+        ? stack.map((frame) => `  ${frame}`)
+        : ["  (it did not pause either, so it is not running JavaScript)"]),
+    )
+  }
+  lines.push("Console, errors and requests:", ...tab.events)
   const text = lines.join("\n")
   console.error(text)
   await Bun.write(`${RESULTS}/play-${scheme}.log`, text)
@@ -171,7 +282,9 @@ async function drafts(tab: Tab, link: string, heading: string): Promise<void> {
 
   await tab.click("[data-reset]")
   await until("Reset did not ask", () =>
-    tab.evaluate<boolean>('document.querySelector("[data-ask-action]")?.checkVisibility() === true'),
+    tab.evaluate<boolean>(
+      '(() => { const action = document.querySelector("[data-ask-action]"); return action?.checkVisibility() === true && action.textContent === "Reset" && !action.closest("[data-starting-style]") })()',
+    ),
   )
   await tab.click("[data-ask-action]")
   await until("Reset did not give the base project", async () => {
@@ -242,6 +355,7 @@ for (const scheme of ["light", "dark"] as const)
 
       chrome = await launchChrome(executable!)
       const tab = await chrome.open(1440, 900, scheme)
+      await tab.addScript(TRACE)
       let link: string
       try {
         link = await playground(tab, base, heading!)

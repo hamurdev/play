@@ -19,7 +19,7 @@ import {
 import { decodeLink, encodeLink, isProjectPath, LinkError, type LinkInput } from "../../shared/link.ts"
 import { hasPreviewOrigin, previewDomain } from "../../shared/preview.ts"
 import { dependenciesChanged, leftOutLine, LONG_LINK, longLinkLine } from "../../shared/project.ts"
-import { ask } from "../utils/ask.ts"
+import { createAsk } from "../utils/ask.ts"
 import { createEditor, editorState } from "../utils/editor.ts"
 import { icons } from "../utils/icons.ts"
 import { Output } from "../utils/output.ts"
@@ -108,7 +108,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
   const tabList = tabStrip.querySelector("hamur-tabs-list")!
   const editor = find("[data-editor]")
   const toaster = find<Toaster>("[data-toasts]")
-  const dialog = find<HTMLElement & { open?: boolean }>("[data-ask]")
+  const ask = createAsk(find<HTMLElement & { handle?: unknown }>("[data-ask]"))
   const frame = find<HTMLIFrameElement>("iframe[data-preview]")
   const pathInput = find<HTMLInputElement>("[data-preview-path]")
   const openLink = find<HTMLAnchorElement>("[data-open]")
@@ -324,7 +324,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
     const text = textOf(path)
     if (!project || text === undefined) return
     const saved = await project.save(path, text, () =>
-      ask(dialog, {
+      ask({
         title: `${path} changed in the project`,
         description: "Saving replaces it with your text.",
         action: "Save",
@@ -469,7 +469,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
 
   const removeEntry = async (path: string, folder: boolean) => {
     if (!project) return
-    const sure = await ask(dialog, {
+    const sure = await ask({
       title: `Delete ${path}?`,
       description: folder
         ? "The folder and everything in it are deleted from the project."
@@ -525,7 +525,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       project !== undefined &&
       (Object.keys(project.diff().files).length > 0 || store.get().tabs.some((tab) => tab.unsaved))
     if (changed) {
-      if (!(await ask(dialog, { title: `Open ${next}?`, description: KEEP_CHANGES, action: `Open ${next}` }))) {
+      if (!(await ask({ title: `Open ${next}?`, description: KEEP_CHANGES, action: `Open ${next}` }))) {
         select.value = framework
         return
       }
@@ -535,7 +535,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
   }
 
   const reset = async () => {
-    const sure = await ask(dialog, {
+    const sure = await ask({
       title: "Reset the project?",
       description: "Your changes on this page are deleted, and it loads again as it was opened.",
       action: "Reset",
