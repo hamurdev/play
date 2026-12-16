@@ -1,4 +1,5 @@
 import { join } from "node:path"
+import { FRAMEWORKS } from "../shared/frameworks.ts"
 
 export interface Run {
   code: number
@@ -21,6 +22,12 @@ const WITH_HAMUR = [
   { name: "@hamur/icon", field: "dependencies", kind: "modules" },
 ] as const
 
+/** What `bump` requires on npm at the new release: each base project's adapter, then what `package.json` lists. */
+const RELEASED = [
+  ...FRAMEWORKS.map((framework) => ({ name: `@hamur/adapter-${framework}`, kind: "adapters" })),
+  ...WITH_HAMUR.filter(({ name }) => !FRAMEWORKS.some((framework) => name === `@hamur/adapter-${framework}`)),
+]
+
 /** Opens the pull request that moves the playground to npm's latest `hamur`; resolves the exit code. */
 export async function bump(host: BumpHost): Promise<number> {
   const must = async (command: string[]): Promise<string> => {
@@ -41,7 +48,7 @@ export async function bump(host: BumpHost): Promise<number> {
     host.log(`${branch} is already open; nothing to do`)
     return 0
   }
-  for (const { name, kind } of WITH_HAMUR) {
+  for (const { name, kind } of RELEASED) {
     const released = await host.run(["npm", "view", `${name}@${latest}`, "version"])
     if (released.code !== 0 || !released.stdout.trim()) {
       host.error(`${name} ${latest} is not on npm; hamur and its ${kind} release together`)

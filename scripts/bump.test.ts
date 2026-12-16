@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { FRAMEWORKS } from "../shared/frameworks.ts"
 import { bump, type BumpHost, type Run } from "./bump.ts"
 
 const PACKAGE = JSON.stringify(
@@ -37,7 +38,7 @@ const npm =
   (command: string): Run =>
     command === "npm view hamur dist-tags.latest"
       ? { code: 0, stdout: `${latest}\n` }
-      : command.startsWith("npm view @hamur/adapter-html@")
+      : command.startsWith("npm view @hamur/adapter-")
         ? adapter
         : command.startsWith("npm view @hamur/tailwind@")
           ? tailwind
@@ -74,6 +75,18 @@ describe("bump", () => {
       expect(err).toEqual(["@hamur/adapter-html 0.3.0 is not on npm; hamur and its adapters release together"])
       expect(written()).toBeUndefined()
     }
+  })
+
+  test("3. the adapter of a base project of the latest release is not on npm", async () => {
+    const { host, calls, err, written } = standIn((command) =>
+      command.startsWith("npm view @hamur/adapter-vue@")
+        ? { code: 1, stdout: "npm error code E404" }
+        : npm("0.3.0")(command),
+    )
+    expect(await bump(host)).toBe(1)
+    expect(err).toEqual(["@hamur/adapter-vue 0.3.0 is not on npm; hamur and its adapters release together"])
+    expect(written()).toBeUndefined()
+    expect(calls).toContain("npm view @hamur/adapter-react@0.3.0 version")
   })
 
   test("3. the Tailwind module of the latest release is not on npm", async () => {
@@ -114,7 +127,8 @@ describe("bump", () => {
       hamur: "0.3.0",
     })
     expect(pkg.devDependencies).toEqual({ "@hamur/tailwind": "0.3.0", tailwindcss: "4.3.5" })
-    expect(calls.slice(5)).toEqual([
+    for (const framework of FRAMEWORKS) expect(calls).toContain(`npm view @hamur/adapter-${framework}@0.3.0 version`)
+    expect(calls.slice(calls.indexOf("bun install"))).toEqual([
       "bun install",
       "git switch --create chore/hamur-0.3.0",
       "git add package.json bun.lock",
