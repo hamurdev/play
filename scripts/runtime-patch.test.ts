@@ -609,6 +609,52 @@ describe("the runtime's ESM rewrite", () => {
     expect(server.pending(new server.NotReadyError())).toBe(true)
     expect(server.pending(new Error())).toBe(false)
   })
+
+  const ASSIGNED = {
+    "node_modules/ui/package.json": JSON.stringify({
+      name: "ui",
+      exports: { ".": "./index.js", "./reader": "./reader.js" },
+    }),
+    "node_modules/ui/context.js": "export let current = null;\nexport function set(value) {\n  current = value;\n}\n",
+    "node_modules/ui/index.js": 'export { current, set } from "./context.js";\n',
+    "node_modules/ui/reader.js": 'import { current } from "./context.js";\nexport const read = () => current;\n',
+    "entry.js": [
+      'import { current, set } from "ui";',
+      'import { read } from "ui/reader";',
+      "set(1);",
+      "export const seen = [current, read()];",
+    ].join("\n"),
+  }
+  /** What the entry of `dir` sees in a new process's loader. */
+  const seen = (dir: string) => (moduleSystem(dir).makeRequire(dir)(join(dir, "entry.js")) as { seen: unknown }).seen
+
+  test("an import reads a binding its module assigns later, directly or through a re-export", async () => {
+    expect(seen(await project(ASSIGNED))).toEqual([1, 1])
+  })
+
+  test("a load from the transform cache reads the assigned binding too", async () => {
+    const dir = await project(ASSIGNED)
+    seen(dir)
+    const hits = transformCacheStats.hits
+    expect(seen(dir)).toEqual([1, 1])
+    expect(transformCacheStats.hits).toBeGreaterThan(hits)
+  })
+
+  test("a cache entry written before the links were recorded still reads the assigned binding", async () => {
+    const dir = await project(ASSIGNED)
+    seen(dir)
+    const folder = join(dir, "node_modules", ".cache", "vivari")
+    for (const name of nodeFs.readdirSync(folder)) {
+      const file = join(folder, name)
+      const text = nodeFs.readFileSync(file, "utf8")
+      const nl = text.indexOf("\n")
+      const [, kind, meta] = /^\/\/(esm|cjs) (.*)$/.exec(text.slice(0, nl))!
+      const entry = JSON.parse(meta!)
+      delete entry.links
+      nodeFs.writeFileSync(file, `//${kind} ${JSON.stringify(entry)}${text.slice(nl)}`)
+    }
+    expect(seen(dir)).toEqual([1, 1])
+  })
 })
 
 describe("the runtime's Bun.build resolution", () => {
