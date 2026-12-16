@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
+import { createRouteRules } from "hamur/kit"
 import type { PipelineContext } from "hamur/pipeline"
-import { PREVIEW_HEADERS, previewOrigins } from "./preview.ts"
+import config from "../hamur.config.ts"
+import { PREVIEW_HEADERS, isPreviewHost, previewOrigins } from "./preview.ts"
 
 const ctx = {} as PipelineContext
 const app = () => Promise.resolve(new Response("the app", { headers: { "content-type": "text/plain" } }))
@@ -49,5 +51,34 @@ describe("the preview origins", () => {
       expect(await response.text()).toContain('register("/sw.js", { scope: "/" })')
       expectPreviewHeaders(response)
     }
+  })
+})
+
+describe("the route rules", () => {
+  const rules = createRouteRules(config.routeRules)
+  const headersOf = (path: string, host: string) => rules.match(path, { host }).rule.headers ?? {}
+
+  test("frame the page only from its own origin and isolate it", () => {
+    for (const host of ["play.hamur.dev", "127.0.0.1", "localhost"]) {
+      expect(headersOf("/", host)).toEqual({
+        "cross-origin-opener-policy": "same-origin",
+        "cross-origin-embedder-policy": "require-corp",
+        "x-frame-options": "SAMEORIGIN",
+      })
+    }
+  })
+
+  test("leave every answer of a preview origin to the preview headers", () => {
+    for (const host of ["k3f9a2xh--3000-play.hamur.dev", "3x4c01--3000-play.hamur.localhost"]) {
+      expect(isPreviewHost(host)).toBe(true)
+      for (const path of ["/", "/__vv-bridge.html", "/sw.js"]) expect(headersOf(path, host)).toEqual({})
+    }
+  })
+
+  test("give the runtime's workers the page's isolation without a request, as the platform serves them", () => {
+    expect(rules.match("/assets/kernel-worker.js").rule.headers).toEqual({
+      "cross-origin-opener-policy": "same-origin",
+      "cross-origin-embedder-policy": "require-corp",
+    })
   })
 })

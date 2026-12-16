@@ -1,7 +1,8 @@
 import type { Stage } from "hamur/pipeline"
+import { PREVIEW_HOST } from "../shared/preview.ts"
 import { BOOT_PAGE, BRIDGE_PAGE } from "./preview-pages.ts"
 
-const PREVIEW_HOST = /^[a-z0-9]+--\d+-play\./
+const PREVIEW_HOST_TEST = new RegExp(`^(?:${PREVIEW_HOST})$`)
 
 /** A preview origin is embedded by the page, which is isolated with `require-corp`, and its worker claims the whole origin. */
 export const PREVIEW_HEADERS: Record<string, string> = {
@@ -11,7 +12,7 @@ export const PREVIEW_HEADERS: Record<string, string> = {
   "service-worker-allowed": "/",
 }
 
-export const isPreviewHost = (hostname: string): boolean => PREVIEW_HOST.test(hostname)
+export const isPreviewHost = (hostname: string): boolean => PREVIEW_HOST_TEST.test(hostname)
 
 /** Answers the preview origins: the runtime's service worker, its bridge page and, for any other path, the boot page. */
 export const previewOrigins: Stage = async (request, _ctx, next) => {
