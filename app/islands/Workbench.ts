@@ -185,7 +185,7 @@ export default defineIsland<WorkbenchProps>({
                 { attrs: "data-output-collapse", bar: true },
               ),
           )}
-          <pre data-output class="min-h-0 flex-1 overflow-auto bg-background px-3 py-2 font-mono text-xs leading-normal break-all whitespace-pre-wrap"></pre>
+          <pre data-output class="min-h-0 flex-1 overflow-auto bg-background [scrollbar-gutter:stable] px-3 py-2 font-mono text-xs leading-normal break-all whitespace-pre-wrap"></pre>
         </hamur-splitter-panel>
       </hamur-splitter>
     </hamur-splitter-panel>

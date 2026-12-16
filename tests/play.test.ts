@@ -558,15 +558,38 @@ async function firstPaint(scheme: ColorScheme): Promise<void> {
   expect(layout.separators).toEqual([1, 1, 1])
 }
 
-/** Adds up the document's layout shifts from its start, as CLS counts them; `playLayoutShift()` reads the total. */
+/**
+ * Adds up the document's layout shifts from its start, as CLS counts them; `playLayoutShift()` reads the total and
+ * `playLayoutShifts()` each shift, one line with its time, value and each moved node with its box before and after.
+ */
 const LAYOUT_SHIFT = `(() => {
   let total = 0
+  const lines = []
+  const box = (rect) => [rect.x, rect.y, rect.width, rect.height].map(Math.round).join(",")
+  const hooks = (element) =>
+    [...element.attributes]
+      .filter((attribute) => attribute.name.startsWith("data-"))
+      .map((attribute) => "[" + attribute.name + (attribute.value ? "=" + attribute.value.slice(0, 24) : "") + "]")
+      .join("")
+  const own = (element) =>
+    element.localName + hooks(element) + (element.classList.length ? "." + [...element.classList].slice(0, 4).join(".") : "")
+  const describe = (node) => {
+    if (!(node instanceof Element)) return node ? node.nodeName : "a removed node"
+    let hooked = node.parentElement
+    while (hooked && !hooks(hooked)) hooked = hooked.parentElement
+    return own(node) + (hooked ? " in " + own(hooked) : "")
+  }
   const add = (entries) => {
-    for (const entry of entries) if (!entry.hadRecentInput) total += entry.value
+    for (const entry of entries) {
+      if (!entry.hadRecentInput) total += entry.value
+      const sources = entry.sources.map((source) => describe(source.node) + " " + box(source.previousRect) + " -> " + box(source.currentRect))
+      lines.push(Math.round(entry.startTime) + " ms " + entry.value.toFixed(4) + (entry.hadRecentInput ? " (after input)" : "") + ": " + sources.join("; "))
+    }
   }
   const observer = new PerformanceObserver((list) => add(list.getEntries()))
   observer.observe({ type: "layout-shift", buffered: true })
   globalThis.playLayoutShift = () => (add(observer.takeRecords()), total)
+  globalThis.playLayoutShifts = () => (add(observer.takeRecords()), lines)
 })()`
 
 /** A saved layout other than the first, so the first paint must read it as the splitters do. */
@@ -595,6 +618,7 @@ async function playground(
   await until("the boot steps did not reach ready", () => tab.evaluate<boolean>(READY))
   const shift = await tab.evaluate<number>("playLayoutShift()")
   console.log(`layout shift from the navigation to ready (${scheme}): ${shift.toFixed(4)}`)
+  for (const line of await tab.evaluate<string[]>("playLayoutShifts()")) console.log(`  ${line}`)
   expect(shift).toBeLessThan(0.02)
   await until("the boot card stayed over the frame after ready", () =>
     tab.evaluate<boolean>('document.querySelector("[data-boot]")?.checkVisibility() === false'),
