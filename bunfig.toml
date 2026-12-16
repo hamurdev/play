@@ -4,7 +4,7 @@ tabWidth = 2
 useTabs = false
 semi = false
 singleQuote = false
-ignorePatterns = [".hamur/", ".output/", "public/base/", "public/deps/", "public/assets/", "public/sw.js", "patches/"]
+ignorePatterns = [".hamur/", ".output/", "public/base/", "public/deps/", "public/assets/", "public/vendor/", "public/sw.js", "patches/"]
 
 [[fmt.overrides]]
 files = ["*.ts"]

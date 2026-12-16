@@ -131,6 +131,7 @@ const serve = () =>
       const base = /^\/base\/([a-z]+\.json)$/.exec(pathname)
       if (base) return answer(Bun.file(join(baseDir, base[1]!)))
       if (deps) return answer(Bun.file(join(depsDir, deps[1]!)))
+      if (pathname === "/vendor/npm-pack.bin") return answer(Bun.file(join(root, "public", "vendor", "npm-pack.bin")))
       return answer("not found", { status: 404 })
     },
   })

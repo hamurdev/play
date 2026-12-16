@@ -7,4 +7,5 @@ node_modules
 public/base/
 public/deps/
 public/assets/
+public/vendor/
 public/sw.js
