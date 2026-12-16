@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test"
 import { createPage, setup, url } from "hamur/test"
+import type { TransformCacheReport } from "../app/workbench/session.ts"
 import { isShown } from "../shared/project.ts"
 import { findChrome, launchChrome, type Chrome, type ColorScheme, type Tab } from "./chrome.ts"
 
@@ -140,6 +141,23 @@ const DRAFT_KEYS = `new Promise((resolve) => {
     }
   }
 })`
+
+/** Prints the boot steps' times as the status bar shows them, then each runtime process's transform cache counters, a line each. */
+async function printBoot(tab: Tab, label: string): Promise<void> {
+  const steps = await tab.evaluate<[string, string | null][]>(
+    '[...document.querySelectorAll("[data-step]")].map((step) => [step.dataset.step, step.dataset.ms ?? null])',
+  )
+  console.log(`boot steps (${label}): ${steps.map(([step, ms]) => `${step} ${ms ?? "-"} ms`).join(", ")}`)
+  const cache = await tab.evaluate<TransformCacheReport | null>(
+    "document.querySelector('[data-step=\"deps\"]')?.transformCache?.() ?? null",
+  )
+  if (!cache) return console.log(`transform cache (${label}): no report`)
+  console.log(`transform cache (${label}): ${cache.entries} entries, ${cache.processes.length} processes`)
+  for (const run of cache.processes)
+    console.log(
+      `transform cache (${label}): pid ${run.pid} ${run.argv}: ${run.hits} hits, ${run.misses} misses, ${run.writes} writes; hash ${run.hashMs} ms, read ${run.readMs} ms, write ${run.writeMs} ms, transform ${run.transformMs} ms`,
+    )
+}
 
 /** Prints what the page, its frames and workers did, and keeps it under test-results/ for the run's artifact. */
 async function report(tab: Tab, scheme: ColorScheme, error: unknown): Promise<void> {
@@ -294,11 +312,19 @@ async function drafts(tab: Tab, link: string, heading: string): Promise<void> {
   })
 }
 
-async function playground(tab: Tab, base: Record<string, string>, heading: string): Promise<string> {
+async function playground(
+  tab: Tab,
+  base: Record<string, string>,
+  heading: string,
+  scheme: ColorScheme,
+): Promise<string> {
   await tab.navigate(url("/"))
   await until("the boot steps did not reach ready", () =>
     tab.evaluate<boolean>('document.querySelector(\'[data-step="ready"]\')?.dataset.state === "done"'),
   )
+  expect(
+    Number(await tab.evaluate<string>('document.querySelector(\'[data-step="deps"]\')?.dataset.transformCache ?? "0"')),
+  ).toBeGreaterThan(0)
   const port = new URL(url("/")).port
   const src = await tab.evaluate<string>('document.querySelector("iframe[data-preview]").src')
   expect(src).toMatch(new RegExp(`^http://[a-z0-9]+--3000-play\\.hamur\\.localhost:${port}/`))
@@ -320,6 +346,7 @@ async function playground(tab: Tab, base: Record<string, string>, heading: strin
     (await previewText('document.querySelector("h1")?.textContent ?? ""')) === EDITED ? true : undefined,
   )
   expect(await previewText("document.documentElement.dataset.playMark")).toBe("kept")
+  await printBoot(tab, `${scheme}, first visit`)
 
   const output = await tab.evaluate<string>(OUTPUT)
   expect(output).not.toContain("Refused")
@@ -358,7 +385,7 @@ for (const scheme of ["light", "dark"] as const)
       await tab.addScript(TRACE)
       let link: string
       try {
-        link = await playground(tab, base, heading!)
+        link = await playground(tab, base, heading!, scheme)
         await drafts(tab, link, heading!)
       } catch (error) {
         await report(tab, scheme, error).catch((failure: unknown) =>
@@ -366,6 +393,9 @@ for (const scheme of ["light", "dark"] as const)
         )
         throw error
       } finally {
+        await printBoot(tab, `${scheme}, last visit`).catch((failure: unknown) =>
+          console.error(`The boot steps could not be read: ${message(failure)}`),
+        )
         await tab
           .screenshot()
           .then((png) => Bun.write(`${RESULTS}/play-${scheme}.png`, png))

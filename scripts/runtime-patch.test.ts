@@ -1,4 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import * as nodeFs from "node:fs"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import * as nodePath from "node:path"
 import { basename, dirname, join, relative, resolve } from "node:path"
 import { KernelBridge } from "@vivari/core"
 
@@ -376,5 +380,201 @@ describe("the runtime's page server", () => {
     expect(opened).toEqual([
       "ws://k3f9a2xh--3000-play.hamur.localhost:3000/_bun/hmr?script=%2F_bun%2Fclient%2Fclient-5f2a.js",
     ])
+  })
+})
+
+describe("the runtime's transform cache", () => {
+  const BUN_REVISION = /const BUN_REVISION = "([^"]+)";/.exec(worker)![1]!
+  const region = (name: string) => between(`//#region ${name}\n`, "//#endregion")
+  type Exports = Record<string, unknown>
+  type ModuleSystem = { makeRequire(fromDir: string): (request: string) => Exports }
+  const transforms: string[] = []
+  const { createModuleSystem, fnv1a64, transformCacheFile, transformCacheStats } = new Function(
+    "BUN_REVISION",
+    "bunPluginsActive",
+    "bunPluginResolve",
+    "bunPluginLoad",
+    "findTsconfigCompilerOptions",
+    "jsxOptionsFromTsconfig",
+    "nativeAddonError",
+    "HTMLBundle",
+    "maybePatchEsbuildInProcess",
+    "maybePatchPnpmStoreAliases",
+    "maybePatchLibsqlNative",
+    "maybeTranspileTypeScript",
+    `${[
+      "../runtime/node/vendor/es-module-lexer.js",
+      "../runtime/file-url.js",
+      "../runtime/esm.js",
+      "../runtime/transform-cache.js",
+      "../runtime/module.js",
+    ]
+      .map(region)
+      .join("\n")}
+return { createModuleSystem, fnv1a64, transformCacheFile, transformCacheStats };`,
+  )(
+    BUN_REVISION,
+    () => false,
+    () => null,
+    () => null,
+    () => null,
+    () => ({ jsx: "automatic" }),
+    (file: string) => new Error(file),
+    class {},
+    () => null,
+    () => null,
+    () => null,
+    (_source: string, filename: string) => {
+      transforms.push(filename)
+      return null
+    },
+  ) as {
+    createModuleSystem: (host: Record<string, unknown>) => ModuleSystem
+    fnv1a64: (text: string) => string
+    transformCacheFile: (filename: string, options: unknown, source: string) => string | null
+    transformCacheStats: { hits: number; misses: number; writes: number }
+  }
+
+  const writes: string[] = []
+  const countedFs = {
+    ...nodeFs,
+    writeFileSync: (...args: Parameters<typeof nodeFs.writeFileSync>) => {
+      writes.push(String(args[0]))
+      nodeFs.writeFileSync(...args)
+    },
+    renameSync: (...args: Parameters<typeof nodeFs.renameSync>) => {
+      writes.push(String(args[1]))
+      nodeFs.renameSync(...args)
+    },
+    mkdirSync: (...args: Parameters<typeof nodeFs.mkdirSync>) => {
+      writes.push(String(args[0]))
+      return nodeFs.mkdirSync(...args)
+    },
+  }
+  /** One process's loader: a new module registry over the real file system. */
+  const load = (dir: string, file: string) => {
+    transforms.length = 0
+    writes.length = 0
+    const system = createModuleSystem({
+      fs: countedFs,
+      path: nodePath,
+      builtins: {},
+      process: { env: {}, argv: [], cwd: () => dir },
+      globals: {},
+      nodeModules: undefined,
+    })
+    return { ...system.makeRequire(dir)(join(dir, file)) }
+  }
+  const cached = (dir: string) => {
+    const folder = join(dir, "node_modules", ".cache", "vivari")
+    return nodeFs.existsSync(folder) ? nodeFs.readdirSync(folder).sort() : []
+  }
+  const project = async (files: Record<string, string>) => {
+    const dir = nodeFs.realpathSync(await mkdtemp(join(tmpdir(), "transform-cache-")))
+    for (const [path, text] of Object.entries(files)) {
+      await mkdir(dirname(join(dir, path)), { recursive: true })
+      await Bun.write(join(dir, path), text)
+    }
+    dirs.push(dir)
+    return dir
+  }
+  const dirs: string[] = []
+  const scope = globalThis as unknown as Record<string, unknown>
+
+  afterEach(async () => {
+    delete scope.__vvDebugHook
+    for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
+  })
+
+  const LIB = {
+    "node_modules/lib/index.js": 'import { b } from "./b.js"; export const a = b + 1; export default "lib";',
+    "node_modules/lib/b.js": "export const b = 1;",
+    "node_modules/lib/c.cjs": "module.exports = { c: require('./b.js').b + 2 };",
+  }
+
+  test("the key is the FNV-1a 64 of the revision, the path, the JSX options and the source", () => {
+    expect(fnv1a64("")).toBe("cbf29ce484222325")
+    expect(fnv1a64("a")).toBe("af63dc4c8601ec8c")
+    expect(fnv1a64("foobar")).toBe("85944171f73967e8")
+    const file = "/home/user/app/node_modules/hamur/src/index.ts"
+    expect(transformCacheFile(file, { jsx: "automatic" }, "export {}")).toBe(
+      `/home/user/app/node_modules/.cache/vivari/${fnv1a64(`${BUN_REVISION}\0${file}\0{"jsx":"automatic"}\0export {}`)}.js`,
+    )
+    expect(transformCacheFile("/home/user/app/server/index.ts", { jsx: "automatic" }, "export {}")).toBeNull()
+  })
+
+  test("a module of node_modules loaded again writes nothing, is not transformed and gives the same exports", async () => {
+    const dir = await project(LIB)
+    const first = load(dir, "node_modules/lib/index.js")
+    expect(first).toEqual({ a: 2, default: "lib" })
+    expect(transforms).toHaveLength(2)
+    expect(writes.length).toBeGreaterThan(0)
+    const entries = cached(dir)
+    expect(entries).toHaveLength(2)
+    expect(entries.every((name) => /^[0-9a-f]{16}\.js$/.test(name))).toBe(true)
+    for (const name of entries)
+      expect(nodeFs.readFileSync(join(dir, "node_modules", ".cache", "vivari", name), "utf8")).toStartWith("//esm ")
+
+    const second = load(dir, "node_modules/lib/index.js")
+    expect(writes).toEqual([])
+    expect(transforms).toEqual([])
+    expect(second).toEqual(first)
+
+    expect(load(dir, "node_modules/lib/c.cjs")).toEqual({ c: 3 })
+    expect(cached(dir)).toHaveLength(3)
+    expect(load(dir, "node_modules/lib/c.cjs")).toEqual({ c: 3 })
+    expect(writes).toEqual([])
+  })
+
+  test("the counters say what each load found in the cache", async () => {
+    const dir = await project(LIB)
+    const counted = (work: () => void) => {
+      const { hits, misses, writes } = transformCacheStats
+      work()
+      return {
+        hits: transformCacheStats.hits - hits,
+        misses: transformCacheStats.misses - misses,
+        writes: transformCacheStats.writes - writes,
+      }
+    }
+    expect(counted(() => load(dir, "node_modules/lib/index.js"))).toEqual({ hits: 0, misses: 2, writes: 2 })
+    expect(counted(() => load(dir, "node_modules/lib/index.js"))).toEqual({ hits: 2, misses: 0, writes: 0 })
+  })
+
+  test("a changed source is a miss", async () => {
+    const dir = await project(LIB)
+    load(dir, "node_modules/lib/index.js")
+    const before = cached(dir)
+    await Bun.write(join(dir, "node_modules/lib/b.js"), "export const b = 10;")
+
+    expect(load(dir, "node_modules/lib/index.js")).toEqual({ a: 11, default: "lib" })
+    expect(transforms).toEqual([join(dir, "node_modules/lib/b.js")])
+    expect(cached(dir)).toHaveLength(before.length + 1)
+  })
+
+  test("a file outside node_modules is never cached", async () => {
+    const dir = await project({ "app.js": "export const app = 2;", ...LIB })
+    expect(load(dir, "app.js")).toEqual({ app: 2 })
+    expect(load(dir, "app.js")).toEqual({ app: 2 })
+    expect(transforms).toEqual([join(dir, "app.js")])
+    expect(writes).toEqual([])
+    expect(nodeFs.existsSync(join(dir, "node_modules", ".cache"))).toBe(false)
+  })
+
+  test("a file the debugger instruments is not cached", async () => {
+    const dir = await project(LIB)
+    const instrumented: string[] = []
+    scope.__vvDebugHook = {
+      shouldInstrument: (filename: string) => filename.endsWith("/b.js"),
+      instrument: (source: string, filename: string) => {
+        instrumented.push(filename)
+        return source
+      },
+    }
+    expect(load(dir, "node_modules/lib/index.js")).toEqual({ a: 2, default: "lib" })
+    expect(load(dir, "node_modules/lib/index.js")).toEqual({ a: 2, default: "lib" })
+    expect(transforms).toEqual([join(dir, "node_modules/lib/b.js")])
+    expect(instrumented).toHaveLength(2)
+    expect(cached(dir)).toHaveLength(1)
   })
 })
