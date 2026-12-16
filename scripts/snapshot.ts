@@ -9,6 +9,9 @@ const root = join(import.meta.dir, "..")
 const baseDir = join(root, "public", "base")
 const depsDir = join(root, "public", "deps")
 const runtimeDir = dirname(Bun.resolveSync("@vivari/core", root))
+const treeModule = new Bun.Transpiler({ loader: "ts" }).transformSync(
+  await Bun.file(join(root, "shared", "tree.ts")).text(),
+)
 
 const ISOLATION = {
   "cross-origin-opener-policy": "same-origin",
@@ -20,25 +23,16 @@ const PAGE = `<!doctype html>
 <meta charset="utf-8">
 <script type="module">
 import { Vivari } from "/vivari.js"
+import { toTree } from "/tree.js"
 const APP = "/home/user/app"
 const CACHES = APP + "/node_modules/.cache"
 const CACHE = CACHES + "/vivari"
 const ANSWER = 'const response = await fetch("http://localhost:3000/"); await response.arrayBuffer(); console.log("GET / " + response.status); process.exit(response.ok ? 0 : 1)'
-const tree = (files) => {
-  const top = {}
-  for (const [path, text] of Object.entries(files)) {
-    const parts = path.split("/")
-    let dir = top
-    for (const part of parts.slice(0, -1)) dir = (dir[part] ??= { directory: {} }).directory
-    dir[parts.at(-1)] = { file: { contents: text } }
-  }
-  return top
-}
 const project = async (vivari, framework) => {
   const files = await (await fetch(\`/base/\${framework}.json\`)).json()
   await vivari.fs.rm(APP, { recursive: true, force: true })
   await vivari.fs.mkdir(APP, { recursive: true })
-  await vivari.mount(tree(files), { mountPoint: APP })
+  await vivari.mount(toTree(files), { mountPoint: APP })
 }
 const cacheNames = async (vivari) => ((await vivari.fs.exists(CACHES)) ? await vivari.fs.readdir(CACHES) : [])
 const warm = async (vivari) => {
@@ -194,6 +188,8 @@ const serve = () =>
       }
       if (pathname === "/") return answer(PAGE, { headers: { "content-type": "text/html; charset=utf-8" } })
       if (pathname === "/vivari.js") return answer(Bun.file(join(runtimeDir, "index.js")))
+      if (pathname === "/tree.js")
+        return answer(treeModule, { headers: { "content-type": "text/javascript; charset=utf-8" } })
       const asset = /^\/assets\/([\w.-]+\.js)$/.exec(pathname)
       if (asset) return answer(Bun.file(join(runtimeDir, "assets", asset[1]!)))
       const base = /^\/base\/([a-z]+\.json)$/.exec(pathname)

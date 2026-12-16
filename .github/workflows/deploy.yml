@@ -43,7 +43,12 @@ jobs:
       - name: Make the base projects and package snapshots
         if: steps.snapshots.outputs.cache-hit != 'true'
         run: bun scripts/snapshot.ts
-      - run: bunx hamur build . --preset cloudflare
+      - name: Build
+        shell: bash
+        run: bunx hamur build . --preset cloudflare 2>&1 | tee build.log
+      - name: The build carries the icon server bundle
+        run: |
+          grep -F "[icon] server bundle: lucide" build.log
       - name: Deploy to Cloudflare
         if: env.HAS_CLOUDFLARE == 'true'
         run: bunx wrangler@4.174.0 deploy --config .output/wrangler.json

@@ -1,3 +1,4 @@
+import icon from "@hamur/icon"
 import tailwind from "@hamur/tailwind"
 import { defineConfig } from "hamur"
 import { PREVIEW_HOST } from "./shared/preview.ts"
@@ -10,7 +11,8 @@ const ISOLATED = {
 export default defineConfig({
   framework: "html",
   islands: true,
-  modules: [tailwind],
+  modules: [tailwind, icon],
+  icon: { serverBundle: { collections: ["lucide"] } },
   routeRules: {
     // A preview origin is framed by the page and sets its own headers in server/preview.ts.
     "/**": [

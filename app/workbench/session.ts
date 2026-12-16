@@ -1,6 +1,7 @@
-import { Vivari, VivariError, type FileSystemTree, type VivariProcess } from "@vivari/core"
+import { Vivari, VivariError, type VivariProcess } from "@vivari/core"
 import { BootError, bootError, DEV_PORT } from "../../shared/boot.ts"
 import { isShown } from "../../shared/project.ts"
+import { toTree } from "../../shared/tree.ts"
 import { describeError } from "./act.ts"
 import { DevLife, type DevProcess } from "./boot.ts"
 
@@ -215,19 +216,4 @@ function pipe(command: string, process: VivariProcess, write: Write): void {
     write(`${line}\n`)
     console.error(line, error)
   })
-}
-
-function toTree(files: Record<string, string>): FileSystemTree {
-  const tree: FileSystemTree = {}
-  for (const [path, text] of Object.entries(files)) {
-    const parts = path.split("/")
-    let dir = tree
-    for (const part of parts.slice(0, -1)) {
-      const node = (dir[part] ??= { directory: {} })
-      if (!("directory" in node)) throw new Error(`${path}: ${part} is a file`)
-      dir = node.directory
-    }
-    dir[parts.at(-1)!] = { file: { contents: text } }
-  }
-  return tree
 }

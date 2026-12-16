@@ -33,7 +33,7 @@ interface FrameTree {
 const COMMAND_TIMEOUT = 30_000
 const MAX_EVENTS = 3000
 const MODIFIERS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 } as const
-const NAMED_KEYS = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 } as const
+const NAMED_KEYS = { Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 } as const
 
 export type Modifier = keyof typeof MODIFIERS
 export type NamedKey = keyof typeof NAMED_KEYS

@@ -14,8 +14,12 @@ export interface BumpHost {
   error(line: string): void
 }
 
-const PACKAGES = ["hamur", "@hamur/adapter-html"] as const
-const MODULES = ["@hamur/tailwind"] as const
+/** What releases with `hamur`, at its version, and where `package.json` lists it. */
+const WITH_HAMUR = [
+  { name: "@hamur/adapter-html", field: "dependencies", kind: "adapters" },
+  { name: "@hamur/tailwind", field: "devDependencies", kind: "modules" },
+  { name: "@hamur/icon", field: "dependencies", kind: "modules" },
+] as const
 
 /** Opens the pull request that moves the playground to npm's latest `hamur`; resolves the exit code. */
 export async function bump(host: BumpHost): Promise<number> {
@@ -37,18 +41,15 @@ export async function bump(host: BumpHost): Promise<number> {
     host.log(`${branch} is already open; nothing to do`)
     return 0
   }
-  const adapter = await host.run(["npm", "view", `@hamur/adapter-html@${latest}`, "version"])
-  if (adapter.code !== 0 || !adapter.stdout.trim()) {
-    host.error(`@hamur/adapter-html ${latest} is not on npm; hamur and its adapters release together`)
-    return 1
+  for (const { name, kind } of WITH_HAMUR) {
+    const released = await host.run(["npm", "view", `${name}@${latest}`, "version"])
+    if (released.code !== 0 || !released.stdout.trim()) {
+      host.error(`${name} ${latest} is not on npm; hamur and its ${kind} release together`)
+      return 1
+    }
   }
-  const tailwind = await host.run(["npm", "view", `@hamur/tailwind@${latest}`, "version"])
-  if (tailwind.code !== 0 || !tailwind.stdout.trim()) {
-    host.error(`@hamur/tailwind ${latest} is not on npm; hamur and its modules release together`)
-    return 1
-  }
-  for (const name of PACKAGES) pkg.dependencies[name] = latest
-  for (const name of MODULES) pkg.devDependencies[name] = latest
+  pkg.dependencies.hamur = latest
+  for (const { name, field } of WITH_HAMUR) pkg[field][name] = latest
   await host.writePackage(`${JSON.stringify(pkg, null, 2)}\n`)
   await must(["bun", "install"])
   await must(["git", "switch", "--create", branch])

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { history, undo } from "@codemirror/commands"
 import { EditorState } from "@codemirror/state"
 import { draftKey, draftRecord, DraftWriter, startProject, type DraftRecord, type DraftStore } from "./drafts.ts"
-import { Project, type ProjectEvents } from "./project.ts"
+import { fieldPath, Project, type ProjectEvents } from "./project.ts"
 import { RuntimeQueue } from "./queue.ts"
 import { StandIn } from "./stand-in.ts"
 import { createStore, type Store } from "./store.ts"
@@ -297,5 +297,29 @@ describe("playground drafts", () => {
       { path: ABOUT, unsaved: false, changedInProject: false },
     ])
     expect(reloaded.project.files.get(PAGE)).toBe("home")
+  })
+})
+
+describe("fieldPath", () => {
+  const taken = new Set(["package.json", "app/pages/index.ts", "app/pages"])
+  const exists = (path: string) => taken.has(path)
+
+  test("a name in a folder is the path under it; leading slashes and spaces go", () => {
+    expect(fieldPath("app/pages", "about.ts", exists)).toEqual({ path: "app/pages/about.ts" })
+    expect(fieldPath("", "  /notes.md ", exists)).toEqual({ path: "notes.md" })
+    expect(fieldPath("app", "lib/util.ts", exists)).toEqual({ path: "app/lib/util.ts" })
+  })
+
+  test("no name, or the name the entry has, closes the field with nothing done", () => {
+    expect(fieldPath("app", "   ", exists)).toBeUndefined()
+    expect(fieldPath("app/pages", "index.ts", exists, "app/pages/index.ts")).toBeUndefined()
+  })
+
+  test("a path outside the project and a taken path are refused with the texts the field shows", () => {
+    expect(fieldPath("app", "../secret.ts", exists)).toEqual({
+      error: '"app/../secret.ts" is not a path inside the project.',
+    })
+    expect(fieldPath("", "package.json", exists)).toEqual({ error: "package.json already exists." })
+    expect(fieldPath("app", "pages", exists)).toEqual({ error: "app/pages already exists." })
   })
 })

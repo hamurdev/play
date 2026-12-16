@@ -1,4 +1,4 @@
-import { parseAnsi, type AnsiStyle } from "../../shared/ansi.ts"
+import { parseAnsi, type AnsiStyle } from "../../../shared/ansi.ts"
 
 const MAX_LINES = 5000
 
@@ -40,12 +40,10 @@ export class Output {
 }
 
 function piece(text: string, style: AnsiStyle): Node {
-  const classes = [style.color && `ansi-${style.color}`, style.bold && "ansi-bold", style.dim && "ansi-dim"].filter(
-    Boolean,
-  )
-  if (!classes.length) return document.createTextNode(text)
+  const ansi = [style.color, style.bold && "bold", style.dim && "dim"].filter(Boolean)
+  if (!ansi.length) return document.createTextNode(text)
   const span = document.createElement("span")
-  span.className = classes.join(" ")
+  span.dataset.ansi = ansi.join(" ")
   span.textContent = text
   return span
 }

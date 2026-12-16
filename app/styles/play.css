@@ -43,7 +43,7 @@
   }
 }
 
-:where(hamur-button, hamur-input, hamur-tabs-tab, hamur-tooltip-trigger, hamur-select-trigger):not(:defined) {
+:where(hamur-button, hamur-input, hamur-tabs-tab, hamur-select-trigger, hamur-alert-dialog-close):not(:defined) {
   display: contents;
 }
 
@@ -169,39 +169,39 @@
   color: var(--tok-meta);
 }
 
-.ansi-bold {
+[data-ansi~="bold"] {
   font-weight: 700;
 }
-.ansi-dim {
+[data-ansi~="dim"] {
   opacity: 0.7;
 }
-.ansi-red,
-.ansi-bright-red {
+[data-ansi~="red"],
+[data-ansi~="bright-red"] {
   color: var(--destructive);
 }
-.ansi-green,
-.ansi-bright-green {
+[data-ansi~="green"],
+[data-ansi~="bright-green"] {
   color: var(--tok-string);
 }
-.ansi-yellow,
-.ansi-bright-yellow {
+[data-ansi~="yellow"],
+[data-ansi~="bright-yellow"] {
   color: var(--tok-type);
 }
-.ansi-blue,
-.ansi-bright-blue {
+[data-ansi~="blue"],
+[data-ansi~="bright-blue"] {
   color: var(--tok-function);
 }
-.ansi-magenta,
-.ansi-bright-magenta {
+[data-ansi~="magenta"],
+[data-ansi~="bright-magenta"] {
   color: var(--tok-keyword);
 }
-.ansi-cyan,
-.ansi-bright-cyan {
+[data-ansi~="cyan"],
+[data-ansi~="bright-cyan"] {
   color: var(--tok-operator);
 }
-.ansi-black,
-.ansi-white,
-.ansi-bright-black,
-.ansi-bright-white {
+[data-ansi~="black"],
+[data-ansi~="white"],
+[data-ansi~="bright-black"],
+[data-ansi~="bright-white"] {
   color: var(--muted-foreground);
 }
