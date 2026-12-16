@@ -1,3 +1,4 @@
+import { createMenuHandle, type MenuHandle } from "@hamur/ui-web/menu"
 import { fileKind, treeChanges, treeChildren, treeEntry } from "../../../shared/tree.ts"
 import { fieldPath } from "../project.ts"
 import type { Store } from "../store.ts"
@@ -6,6 +7,7 @@ import { cloneTemplate, keepFromPart } from "./templates.ts"
 type Valued = HTMLElement & { value: unknown }
 type TreeRoot = Valued & { expanded: unknown[] }
 type Row = Valued & { selectable?: boolean; expandable?: boolean }
+type MenuRoot = HTMLElement & { handle?: MenuHandle; onOpenChangeComplete?: (open: boolean) => void }
 
 const valueOf = (event: Event) => (event as CustomEvent<{ value: unknown }>).detail.value
 
@@ -19,13 +21,19 @@ export interface TreeCommands {
 
 /**
  * The Files tree, updated by path: a row is inserted for a path the project gains and removed for one it loses, and every
- * other row stays with its focus and its open state. New file, New folder and Rename are a field in the tree.
+ * other row stays with its focus and its open state. New file, New folder and Rename are a field in the tree. Each row's `…`
+ * opens the island's one row menu (Rename, New file here, New folder here, Delete), whose choice runs once the menu has closed
+ * and given the focus back, so that a field it opens keeps it.
  */
 export class TreeView {
   readonly #rows = new Map<string, Row>()
   readonly #folders = new Set<string>()
   #keys: readonly string[] = []
   #closeField: (() => void) | undefined
+  #ids = 0
+  #target: { path: string; folder: boolean } | undefined
+  #chosen: string | undefined
+  readonly #menu: MenuHandle
   private readonly tree: TreeRoot
 
   constructor(
@@ -45,6 +53,25 @@ export class TreeView {
       const paths = (valueOf(event) as unknown[]).filter((path): path is string => typeof path === "string")
       store.set({ expanded: new Set(paths) })
     })
+    const menu = island.querySelector<MenuRoot>("[data-row-actions]")!
+    this.#menu = menu.handle = createMenuHandle()
+    menu.onOpenChangeComplete = (open) => {
+      if (!open) requestAnimationFrame(() => this.#run())
+    }
+    for (const item of island.querySelectorAll<HTMLElement>("[data-row-action]"))
+      item.addEventListener("click", () => (this.#chosen = item.dataset.rowAction), { signal })
+  }
+
+  #run(): void {
+    const target = this.#target
+    const action = this.#chosen
+    this.#chosen = undefined
+    if (!target || !action) return
+    const dir = target.folder ? target.path : treeEntry(target.path).parent
+    if (action === "rename") this.rename(target.path, target.folder)
+    else if (action === "delete") this.commands.remove(target.path, target.folder)
+    else if (action === "new-file") this.create(false, dir)
+    else if (action === "new-folder") this.create(true, dir)
   }
 
   /** Shows the project's paths, folders ending in `/`. */
@@ -187,18 +214,18 @@ export class TreeView {
       row.expandable = true
     }
     row.querySelector("[data-name]")!.textContent = name
-    for (const button of row.querySelectorAll<HTMLElement>("[data-row-action]")) {
-      const listen = (type: string, listener: (event: Event) => void) =>
-        button.addEventListener(type, listener, { signal: this.signal })
-      listen("pointerdown", keepFromPart)
-      listen("keydown", keepFromPart)
-      listen("click", (event) => {
-        keepFromPart(event)
-        if (button.dataset.rowAction === "rename") this.rename(path, folder)
-        else if (button.dataset.rowAction === "delete") this.commands.remove(path, folder)
-        else if (button.dataset.rowAction === "new-file") this.create(false, path)
-      })
-    }
+    const trigger = row.querySelector<HTMLButtonElement>(":scope > hamur-tree-item-content [data-row-menu]")!
+    trigger.id = `play-row-${++this.#ids}`
+    trigger.setAttribute("aria-label", `Actions for ${path}`)
+    const listen = (type: string, listener: (event: Event) => void) =>
+      trigger.addEventListener(type, listener, { signal: this.signal })
+    listen("pointerdown", keepFromPart)
+    listen("keydown", keepFromPart)
+    listen("click", (event) => {
+      keepFromPart(event)
+      this.#target = { path: row.dataset.path!, folder }
+      this.#menu.open(trigger.id)
+    })
     return row
   }
 

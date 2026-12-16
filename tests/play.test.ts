@@ -1,7 +1,6 @@
 import { afterAll, expect, test } from "bun:test"
 import { createPage, setup, url } from "hamur/test"
 import type { TransformCacheReport } from "../app/workbench/session.ts"
-import { escapeHtml } from "../shared/html.ts"
 import { isShown } from "../shared/project.ts"
 import { findChrome, launchChrome, type Chrome, type ColorScheme, type Tab } from "./chrome.ts"
 
@@ -266,6 +265,18 @@ const ROWS = '[...document.querySelectorAll("hamur-tree-item[data-path]")].map((
 const FIELD_OPEN = 'document.activeElement?.matches("hamur-tree [data-field-input]") === true'
 const FIELD_ERROR = 'document.querySelector("hamur-tree [data-field-error]")?.textContent ?? ""'
 
+/** Opens the row's `…` menu and picks `action` in it. */
+async function rowAction(tab: Tab, path: string, action: string): Promise<void> {
+  await tab.click(`hamur-tree-item[data-path="${path}"] > hamur-tree-item-content [data-row-menu]`)
+  const item = `hamur-menu-popup [data-row-action="${action}"]`
+  await until(`the menu of ${path} did not open`, () =>
+    tab.evaluate<boolean>(
+      `(() => { const item = document.querySelector(${JSON.stringify(item)}); return item?.checkVisibility() === true && !item.closest("[data-starting-style]") })()`,
+    ),
+  )
+  await tab.click(item)
+}
+
 /** Every row and tab draws its icon, and New file and Rename are a field in the tree that refuses a taken name and closes on Escape. */
 async function inline(tab: Tab): Promise<void> {
   expect(
@@ -293,7 +304,7 @@ async function inline(tab: Tab): Promise<void> {
       : undefined,
   )
 
-  await tab.click('hamur-tree-item[data-path="notes.md"] [data-row-action="rename"]')
+  await rowAction(tab, "notes.md", "rename")
   await until("Rename showed no field in the row", () => tab.evaluate<boolean>(FIELD_OPEN))
   expect(await tab.evaluate<string>("document.activeElement.value")).toBe("notes.md")
   await tab.chord("a", ["Control"])
@@ -309,7 +320,7 @@ async function inline(tab: Tab): Promise<void> {
   })
   expect(await tab.evaluate<number>(tabCount)).toBe(3)
 
-  await tab.click('hamur-tree-item[data-path="renamed.md"] [data-row-action="rename"]')
+  await rowAction(tab, "renamed.md", "rename")
   await until("Rename showed no field in the row", () => tab.evaluate<boolean>(FIELD_OPEN))
   await tab.chord("a", ["Control"])
   await tab.insertText("package.json")
@@ -333,6 +344,8 @@ async function inline(tab: Tab): Promise<void> {
 }
 
 const FILES_DONE = 'document.querySelector(\'[data-step="files"]\')?.dataset.state === "done"'
+const ACTIVE_MARK =
+  'document.querySelector(\'hamur-tabs-tab button[aria-selected="true"]\')?.closest("[data-tab]")?.dataset.mark ?? ""'
 const UNSAVED = "// typed and not saved"
 
 /** Leaves the page by a full load, so that the next navigation to a share link is not a change of the hash only. */
@@ -361,9 +374,7 @@ async function drafts(tab: Tab, link: string, heading: string): Promise<void> {
   await Bun.sleep(1000)
   await opened(tab, url("/"), "the unsaved edit after a reload", (text) => text.includes(UNSAVED))
   expect(await tab.evaluate<string>(activeTab)).toBe(PAGE)
-  expect(
-    await tab.evaluate<string>("document.querySelector('hamur-tabs-tab button[aria-selected=\"true\"]').textContent"),
-  ).toEndWith(" •")
+  expect(await tab.evaluate<string>(ACTIVE_MARK)).toBe("unsaved")
 
   const onLink = await opened(tab, link, "the share link's edit", (text) => text.includes(EDITED))
   expect(onLink).not.toContain(UNSAVED)
@@ -415,6 +426,66 @@ async function reinstallOnce(tab: Tab, base: Record<string, string>): Promise<vo
   expect(await tab.evaluate<number>(INSTALLS)).toBe(before + 1)
 }
 
+const STEP_RUNNING = 'document.querySelector("[data-step][data-state=running]") !== null'
+const FIELD_PATH = 'document.querySelector("[data-preview-path]").value'
+const FRAME_WIDTH = 'Math.round(document.querySelector("iframe[data-preview]").getBoundingClientRect().width)'
+
+/** The address follows a navigation inside the app, Reload loads the frame again, and Phone narrows it to 390 px. */
+async function previewBar(tab: Tab, previewText: (expression: string) => Promise<string | undefined>): Promise<void> {
+  await previewText('history.pushState(null, "", "/?from=app"), "pushed"')
+  await until("the address did not follow the app's own navigation", async () =>
+    (await tab.evaluate<string>(FIELD_PATH)) === "/?from=app" ? true : undefined,
+  )
+
+  await tab.click("[data-reload]")
+  await until("Reload did not load the frame again", async () => {
+    const mark = await previewText('document.documentElement.dataset.playMark ?? ""')
+    const heading = await previewText('document.querySelector("h1")?.textContent ?? ""')
+    return mark === "" && heading === EDITED ? true : undefined
+  })
+  expect(await tab.evaluate<string>(FIELD_PATH)).toBe("/?from=app")
+
+  await tab.click('hamur-toggle[value="phone"] button')
+  await until("Phone did not make the frame 390 px wide", async () =>
+    (await tab.evaluate<number>(FRAME_WIDTH)) === 390 ? true : undefined,
+  )
+  await tab.click('hamur-toggle[value="desktop"] button')
+  await until("Desktop did not give the frame its panel's width back", async () =>
+    (await tab.evaluate<number>(FRAME_WIDTH)) > 390 ? true : undefined,
+  )
+}
+
+const visible = (selector: string) => `document.querySelector(${JSON.stringify(selector)})?.checkVisibility() === true`
+const CODE = 'hamur-splitter-panel[value="code"]'
+const PREVIEW = 'hamur-splitter-panel[value="preview"]'
+
+/** At 800 px one panel shows at a time, and switching to Preview saves the tab with unsaved text. */
+async function narrow(scheme: ColorScheme): Promise<void> {
+  const tab = await chrome!.open(800, 900, scheme)
+  await tab.navigate(url("/"))
+  await until("the files step did not end at 800 px", () => tab.evaluate<boolean>(FILES_DONE))
+  expect(await tab.evaluate<boolean>(visible(CODE))).toBe(true)
+  expect(await tab.evaluate<boolean>(visible(PREVIEW))).toBe(false)
+  await until("no tab opened at 800 px", async () => ((await tab.evaluate<number>(tabCount)) > 0 ? true : undefined))
+  await replaceText(tab, `${EDIT}\n// typed at 800 px`, false)
+  await until("the edit at 800 px did not mark its tab", async () =>
+    (await tab.evaluate<string>(ACTIVE_MARK)) === "unsaved" ? true : undefined,
+  )
+  await tab.click(`${CODE} hamur-segment-group-item[value="preview"]`)
+  await until("Preview did not take the place of Code", async () =>
+    (await tab.evaluate<boolean>(visible(PREVIEW))) && !(await tab.evaluate<boolean>(visible(CODE))) ? true : undefined,
+  )
+  await until(
+    "switching to Preview did not save the tab",
+    async () => ((await tab.evaluate<string>(ACTIVE_MARK)) === "" ? true : undefined),
+    240_000,
+  )
+  await tab
+    .screenshot()
+    .then((png) => Bun.write(`${RESULTS}/play-${scheme}-800.png`, png))
+    .catch(() => {})
+}
+
 async function playground(
   tab: Tab,
   base: Record<string, string>,
@@ -422,7 +493,20 @@ async function playground(
   scheme: ColorScheme,
 ): Promise<string> {
   await tab.navigate(url("/"))
+  await until("the boot card was not over the frame while the boot runs", () =>
+    tab.evaluate<boolean>(`document.querySelector("[data-boot]")?.checkVisibility() === true && ${STEP_RUNNING}`),
+  )
+  await tab
+    .screenshot()
+    .then((png) => Bun.write(`${RESULTS}/play-${scheme}-boot.png`, png))
+    .catch(() => {})
   await until("the boot steps did not reach ready", () => tab.evaluate<boolean>(READY))
+  await until("the boot card stayed over the frame after ready", () =>
+    tab.evaluate<boolean>('document.querySelector("[data-boot]")?.checkVisibility() === false'),
+  )
+  expect(await tab.evaluate<string>('document.querySelector("[data-preview-label]")?.textContent ?? ""')).toBe(
+    "Preview ready",
+  )
   expect(
     Number(await tab.evaluate<string>('document.querySelector(\'[data-step="deps"]\')?.dataset.transformCache ?? "0"')),
   ).toBeGreaterThan(0)
@@ -448,6 +532,7 @@ async function playground(
   )
   expect(await previewText("document.documentElement.dataset.playMark")).toBe("kept")
   await printBoot(tab, `${scheme}, first visit`)
+  await previewBar(tab, previewText)
 
   const output = await tab.evaluate<string>(OUTPUT)
   expect(output).not.toContain("Refused")
@@ -477,9 +562,9 @@ async function playground(
 test("the server renders the asked framework, the pinned hamur and the base project's preload, and no link to a missing file", async () => {
   const pkg = (await Bun.file(`${import.meta.dir}/../package.json`).json()) as { dependencies: Record<string, string> }
   const html = await (await fetch(url("/?framework=nope"))).text()
-  expect(html).toContain(escapeHtml('Unknown framework "nope"'))
+  expect(html).toContain("Unknown framework")
   expect(html).not.toContain("/llms.txt")
-  expect(/<span data-version[^>]*>([^<]*)<\/span>/.exec(html)?.[1]).toBe(`hamur ${pkg.dependencies.hamur}`)
+  expect(/<span data-version[^>]*>([^<]*)<\/span>/.exec(html)?.[1]).toBe(pkg.dependencies.hamur)
   const links = html.match(/<link [^>]*>/g) ?? []
   expect(
     links.filter((link) => link.includes('rel="preload"') && link.includes('href="/base/html.json"')),
@@ -502,6 +587,7 @@ for (const scheme of ["light", "dark"] as const)
         link = await playground(tab, base, heading!, scheme)
         await drafts(tab, link, heading!)
         await reinstallOnce(tab, base)
+        await narrow(scheme)
       } catch (error) {
         await report(tab, scheme, error).catch((failure: unknown) =>
           console.error(`The report failed too: ${message(failure)}`),

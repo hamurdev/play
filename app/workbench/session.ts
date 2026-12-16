@@ -58,6 +58,8 @@ export class Session implements Runtime {
           previewWildcardDomain: domain,
           previewWildcardTag: "play",
           depCacheManifest: "/deps/index.json",
+          // The runtime reports the app's own navigations (`vv-nav`) only from its DevTools bootstrap; server/preview.ts answers its script.
+          devtools: true,
         }),
       )
     } catch (error) {

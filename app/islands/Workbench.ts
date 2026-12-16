@@ -3,7 +3,8 @@ import { Icon } from "@hamur/icon/html"
 import { BOOT_STEPS, STEP_LABELS } from "../../shared/boot.ts"
 import { escapeHtml } from "../../shared/html.ts"
 import { FILE_KINDS, type FileKind } from "../../shared/tree.ts"
-import { button, ICON_BUTTON, iconButton, input, INPUT, panelHeader, SEPARATOR } from "../ui.ts"
+import { BADGES, type Badge } from "../workbench/status.ts"
+import { BAR_ICON_BUTTON, button, ICON_BUTTON, iconButton, input, partHeader, SEPARATOR } from "../ui.ts"
 import "../styles/play.css"
 
 export interface WorkbenchProps {
@@ -17,126 +18,194 @@ const icon = (name: string, size = "size-4") => Icon({ name: `lucide:${name}`, c
 
 const KIND_ICONS: Record<FileKind, string> = { code: "file-code", json: "braces", text: "file-text", file: "file" }
 
+const MARK = `<svg viewBox="0 0 32 32" aria-hidden="true" class="size-6 shrink-0"><rect width="32" height="32" rx="7" class="fill-primary"/><path d="M5 23C5 14 9.5 8 16 8C22.5 8 27 14 27 23C23.6 24.2 20 24.6 16 24.6C12 24.6 8.4 24.2 5 23Z" class="fill-primary-foreground"/></svg>`
+
 const PANEL = "flex min-h-0 min-w-0 flex-col overflow-hidden"
-const STEP =
-  "flex items-center gap-1.5 whitespace-nowrap before:size-1.5 before:rounded-full before:bg-muted-foreground/30 data-[state=running]:text-foreground data-[state=running]:before:animate-pulse data-[state=running]:before:bg-amber-500 data-[state=done]:before:bg-emerald-500 data-[state=failed]:font-medium data-[state=failed]:text-destructive data-[state=failed]:before:bg-destructive data-ms:after:text-muted-foreground/70 data-ms:after:tabular-nums data-ms:after:content-[attr(data-ms)_'_ms']"
+const BAR = "flex h-12 shrink-0 items-center gap-2 border-b px-3"
 const ROW =
-  "group/row flex h-7 cursor-pointer items-center gap-1.5 rounded-md pr-1 pl-1.5 outline-none select-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [:focus-visible>&]:ring-2 [:focus-visible>&]:ring-ring/50 [[aria-selected=true]>&]:bg-sidebar-accent [[aria-selected=true]>&]:font-medium [[aria-selected=true]>&]:text-sidebar-accent-foreground [[data-editing]>&]:hidden"
-const ROW_ACTIONS =
-  "flex items-center opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 [:focus-visible>*>&]:opacity-100"
+  "group/row flex h-7 cursor-pointer items-center gap-1.5 rounded-md pr-0.5 pl-1.5 outline-none select-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [:focus-visible>&]:ring-2 [:focus-visible>&]:ring-ring/50 [[aria-selected=true]>&]:bg-accent [[aria-selected=true]>&]:font-medium [[aria-selected=true]>&]:text-accent-foreground [[data-editing]>&]:hidden"
 const OPEN = "[[aria-expanded=true]>hamur-tree-item-content_&]"
+const MENU_POPUP =
+  "block min-w-44 rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-none transition-[opacity,scale] duration-100 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0"
+const MENU_ITEM =
+  "flex h-8 cursor-default items-center gap-2 rounded-sm px-2 text-[13px] outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground [&_svg]:size-4 [&_svg]:text-muted-foreground"
+const SEGMENT =
+  "inline-flex h-7 cursor-pointer items-center rounded-md px-2.5 text-[13px] font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-checked:bg-background data-checked:text-foreground data-checked:shadow-xs"
+const TOGGLE = `${BAR_ICON_BUTTON} data-pressed:bg-accent data-pressed:text-foreground`
 
-const rowButton = (action: string, label: string, name: string) =>
-  `<button type="button" data-row-action="${action}" aria-label="${label}" title="${label}" class="${ICON_BUTTON}">${icon(name, "size-3.5")}</button>`
+const rowMenu = () =>
+  `<hamur-menu-trigger for="play-row-menu"><button type="button" data-row-menu aria-label="Actions" title="Actions" class="${ICON_BUTTON} opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100">${icon("ellipsis", "size-3.5")}</button></hamur-menu-trigger>`
 
-const rowEnd = (folder: boolean) =>
-  `<hamur-tree-item-text data-name class="min-w-0 flex-1 truncate"></hamur-tree-item-text><span class="${ROW_ACTIONS}">${
-    folder ? rowButton("new-file", "New file in this folder", "file-plus") : ""
-  }${rowButton("rename", "Rename", "pencil")}${rowButton("delete", "Delete", "trash-2")}</span>`
+const rowName = `<hamur-tree-item-text data-name class="min-w-0 flex-1 truncate"></hamur-tree-item-text>`
 
 const treeFile = (kind: FileKind) =>
-  `<template data-template="tree-file" data-kind="${kind}"><hamur-tree-item class="block"><hamur-tree-item-content class="${ROW}"><span class="size-4 shrink-0"></span><span class="flex text-muted-foreground">${icon(KIND_ICONS[kind], "size-3.5")}</span>${rowEnd(false)}</hamur-tree-item-content></hamur-tree-item></template>`
+  `<template data-template="tree-file" data-kind="${kind}"><hamur-tree-item class="block"><hamur-tree-item-content class="${ROW}"><span class="size-3.5 shrink-0"></span><span class="flex text-muted-foreground">${icon(KIND_ICONS[kind], "size-3.5")}</span>${rowName}${rowMenu()}</hamur-tree-item-content></hamur-tree-item></template>`
 
 const treeFolder = () =>
-  `<template data-template="tree-folder"><hamur-tree-item data-folder class="block"><hamur-tree-item-content class="${ROW}"><hamur-tree-item-toggle class="flex size-4 items-center justify-center text-muted-foreground transition-transform duration-150 data-expanded:rotate-90">${icon("chevron-right", "size-3.5")}</hamur-tree-item-toggle><span class="flex text-muted-foreground ${OPEN}:hidden">${icon("folder", "size-3.5")}</span><span class="hidden text-muted-foreground ${OPEN}:flex">${icon("folder-open", "size-3.5")}</span>${rowEnd(true)}</hamur-tree-item-content><hamur-tree-group class="ms-[11px] block border-s border-border/70"></hamur-tree-group></hamur-tree-item></template>`
+  `<template data-template="tree-folder"><hamur-tree-item data-folder class="block"><hamur-tree-item-content class="${ROW}"><hamur-tree-item-toggle class="flex size-3.5 items-center justify-center text-muted-foreground transition-transform duration-150 data-expanded:rotate-90">${icon("chevron-right", "size-3.5")}</hamur-tree-item-toggle><span class="flex text-muted-foreground ${OPEN}:hidden">${icon("folder", "size-3.5")}</span><span class="hidden text-muted-foreground ${OPEN}:flex">${icon("folder-open", "size-3.5")}</span>${rowName}${rowMenu()}</hamur-tree-item-content><hamur-tree-group class="ms-[13px] block border-s border-border/70 ps-1"></hamur-tree-group></hamur-tree-item></template>`
 
-const TREE_FIELD = `<template data-template="tree-field"><div data-field class="py-0.5 pr-1 pl-1.5"><hamur-input class="contents"><input data-field-input spellcheck="false" autocomplete="off" class="${INPUT} h-7 px-2 font-mono text-xs"></hamur-input><p data-field-error role="alert" class="px-0.5 pt-1 text-xs text-destructive empty:hidden"></p></div></template>`
+const TREE_FIELD = `<template data-template="tree-field"><div data-field class="py-0.5 pr-0.5 pl-1.5"><hamur-input class="contents"><input data-field-input spellcheck="false" autocomplete="off" class="h-7 w-full min-w-0 rounded-md border border-input bg-background px-2 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"></hamur-input><p data-field-error role="alert" class="px-0.5 pt-1 text-xs text-destructive empty:hidden"></p></div></template>`
 
-const tab = () =>
-  `<template data-template="tab"><div data-tab class="flex h-full shrink-0 items-center gap-0.5 border-r pr-1.5 text-muted-foreground has-aria-selected:bg-background has-aria-selected:text-foreground has-aria-selected:shadow-[inset_0_-2px_0_var(--primary)]"><hamur-tabs-tab><button type="button" data-tab-label class="h-full cursor-pointer pl-3 font-mono text-xs whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"></button></hamur-tabs-tab><button type="button" data-tab-close class="${ICON_BUTTON}">${icon("x", "size-3.5")}</button></div></template>`
+const tab = (kind: FileKind) =>
+  `<template data-template="tab" data-kind="${kind}"><div data-tab class="group/tab relative flex h-full max-w-56 shrink-0 items-center gap-1 border-r pr-1 pl-3 text-muted-foreground transition-colors hover:text-foreground has-aria-selected:bg-background has-aria-selected:text-foreground has-aria-selected:shadow-[inset_0_2px_0_var(--primary)]"><span class="flex">${icon(KIND_ICONS[kind], "size-3.5")}</span><hamur-tabs-tab class="contents"><button type="button" data-tab-label class="h-full min-w-0 cursor-pointer truncate font-mono text-xs outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"></button></hamur-tabs-tab><button type="button" data-tab-close class="${ICON_BUTTON} relative z-10 size-5">${icon("x", "size-3.5")}</button></div></template>`
 
 const frameworkItem = (name: string) =>
-  `<hamur-select-item value="${escapeHtml(name)}" class="flex h-8 cursor-default items-center gap-2 rounded-sm px-2 text-sm outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"><hamur-select-item-indicator class="flex size-4 items-center justify-center">${icon("check")}</hamur-select-item-indicator><hamur-select-item-text>${escapeHtml(name)}</hamur-select-item-text></hamur-select-item>`
+  `<hamur-select-item value="${escapeHtml(name)}" class="${MENU_ITEM}"><hamur-select-item-indicator class="flex size-4 items-center justify-center">${icon("check")}</hamur-select-item-indicator><hamur-select-item-text>${escapeHtml(name)}</hamur-select-item-text></hamur-select-item>`
+
+const BADGE_ICONS: Record<Badge, [string, string]> = {
+  starting: ["loader-circle", "size-3.5 animate-spin"],
+  installing: ["loader-circle", "size-3.5 animate-spin"],
+  ready: ["circle-check", "size-3.5 text-emerald-500"],
+  stopped: ["circle-x", "size-3.5 text-destructive"],
+}
+
+const badge = (name: Badge) =>
+  `<span class="hidden items-center gap-1.5 group-data-[status=${name}]/status:inline-flex">${icon(...BADGE_ICONS[name])}${BADGES[name]}</span>`
+
+const viewSwitch = () =>
+  `<hamur-segment-group data-view-switch value="code" aria-label="Panel" class="flex shrink-0 items-center gap-0.5 rounded-md bg-muted p-0.5 lg:hidden"><hamur-segment-group-item value="code" class="${SEGMENT}">Code</hamur-segment-group-item><hamur-segment-group-item value="preview" class="${SEGMENT}">Preview</hamur-segment-group-item></hamur-segment-group>`
+
+const stepIcon = (state: string, name: string, className = "") =>
+  `<span class="hidden group-data-[state=${state}]/step:flex ${className}">${icon(name)}</span>`
+
+const step = (name: (typeof BOOT_STEPS)[number]) =>
+  `<li data-step="${name}" data-state="waiting" class="group/step grid grid-cols-[16px_minmax(0,1fr)_auto] items-start gap-x-2.5 py-1.5 data-ms:after:pt-px data-ms:after:text-xs data-ms:after:text-muted-foreground data-ms:after:tabular-nums data-ms:after:content-[attr(data-ms)_'_ms']">${stepIcon("waiting", "circle", "text-muted-foreground/50")}${stepIcon("running", "loader-circle", "animate-spin text-foreground")}${stepIcon("done", "circle-check", "text-emerald-500")}${stepIcon("failed", "circle-x", "text-destructive")}<div class="grid min-w-0 gap-0.5"><span class="text-[13px] leading-4 text-muted-foreground group-data-[state=done]/step:text-foreground group-data-[state=failed]/step:font-medium group-data-[state=failed]/step:text-destructive group-data-[state=running]/step:font-medium group-data-[state=running]/step:text-foreground">${STEP_LABELS[name]}</span><p data-step-detail class="truncate font-mono text-xs text-muted-foreground empty:hidden"></p></div></li>`
 
 export default defineIsland<WorkbenchProps>({
   render: ({
     version,
     frameworks,
     framework,
-    notes,
-  }) => `<div class="flex h-dvh flex-col bg-background font-sans text-sm text-foreground antialiased">
-  <header class="flex h-12 shrink-0 items-center gap-3 border-b px-3">
-    <div class="flex items-center gap-2">
-      <span class="flex size-7 items-center justify-center rounded-md bg-primary text-sm font-bold text-primary-foreground" aria-hidden="true">H</span>
-      <strong class="font-semibold tracking-tight">Hamur</strong>
-      <span class="text-muted-foreground">playground</span>
-    </div>
-    <span class="h-5 w-px bg-border" aria-hidden="true"></span>
-    <hamur-select data-framework class="contents">
-      <hamur-select-trigger>${button(
-        `<hamur-select-value class="truncate">${escapeHtml(framework)}</hamur-select-value>${icon("chevron-down", "size-4 text-muted-foreground")}`,
-        { attrs: 'aria-label="Framework"', bare: true, className: "min-w-28 justify-between px-2.5 font-normal" },
-      )}</hamur-select-trigger>
-      <hamur-select-portal><hamur-select-positioner class="z-50 outline-none"><hamur-select-popup class="block max-h-80 min-w-(--anchor-width) overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-none"><hamur-select-list class="block">${frameworks
-        .map(frameworkItem)
-        .join("")}</hamur-select-list></hamur-select-popup></hamur-select-positioner></hamur-select-portal>
-    </hamur-select>
-    <span data-version class="ml-auto rounded-md border px-2 py-0.5 font-mono text-xs text-muted-foreground">hamur ${escapeHtml(version)}</span>
-    ${button(`${icon("rotate-ccw")}Reset`, { attrs: "data-reset" })}
-    ${button(`${icon("link")}Share`, { attrs: "data-share disabled", variant: "primary" })}
-  </header>
-  <hamur-splitter data-turns class="flex min-h-0 flex-1">
-    <hamur-splitter-panel value="files" aria-label="Files" default-size="18" min-size="10" class="${PANEL} bg-sidebar text-sidebar-foreground">
-      <div class="flex min-h-0 flex-1 flex-col">
-        ${panelHeader(
-          "Files",
-          iconButton("New file", icon("file-plus"), { attrs: "data-new-file disabled" }) +
-            iconButton("New folder", icon("folder-plus"), { attrs: "data-new-folder disabled" }),
-        )}
-        <hamur-tree data-files inert aria-label="Files" expand-on-press disallow-empty-selection class="block min-h-0 flex-1 overflow-auto p-1.5 outline-none"></hamur-tree>
+  }) => `<div data-play data-view="code" class="flex h-dvh flex-col bg-background font-sans text-[13px] text-foreground antialiased">
+  <hamur-splitter data-layout="page" class="flex min-h-0 flex-1">
+    <hamur-splitter-panel value="code" aria-label="Code" default-size="55" min-size="30" class="${PANEL} max-lg:in-data-[view=preview]:hidden">
+      <div class="${BAR}">
+        ${MARK}<h1 class="sr-only">Hamur playground</h1>
+        <hamur-select data-framework class="contents">
+          <hamur-select-trigger>${button(
+            `<hamur-select-value class="truncate">${escapeHtml(framework)}</hamur-select-value><span class="text-muted-foreground" aria-hidden="true">·</span><span data-version class="font-mono text-xs font-normal text-muted-foreground">${escapeHtml(version)}</span>${icon("chevron-down", "size-4 text-muted-foreground")}`,
+            {
+              attrs: 'aria-label="Framework"',
+              bare: true,
+              variant: "ghost",
+              small: true,
+              className: "-ml-1 min-w-0 gap-1.5 text-foreground",
+            },
+          )}</hamur-select-trigger>
+          <hamur-select-portal><hamur-select-positioner class="z-50 outline-none"><hamur-select-popup class="block max-h-80 min-w-(--anchor-width) overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-none"><hamur-select-list class="block">${frameworks
+            .map(frameworkItem)
+            .join("")}</hamur-select-list></hamur-select-popup></hamur-select-positioner></hamur-select-portal>
+        </hamur-select>
+        <span data-status="starting" role="status" class="group/status inline-flex h-6 shrink-0 items-center rounded-md border px-2 text-xs text-muted-foreground max-sm:hidden">${(Object.keys(BADGES) as Badge[]).map(badge).join("")}</span>
+        <span class="flex-1"></span>
+        ${viewSwitch()}
+        <hamur-popover data-share-popover class="contents">
+          <hamur-popover-trigger disabled>${button(`${icon("share-2")}Share`, { attrs: "data-share disabled", variant: "primary", bare: true, small: true })}</hamur-popover-trigger>
+          <hamur-popover-portal keep-mounted container="[data-layer]">
+            <hamur-popover-positioner data-share-positioner class="z-50 outline-none">
+              <hamur-popover-popup class="grid w-96 max-w-[calc(100vw-2rem)] gap-3 rounded-md border bg-popover p-3 text-popover-foreground shadow-md outline-none transition-[opacity,scale] duration-100 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0">
+                <hamur-popover-title class="block text-[13px] font-medium">Share this project</hamur-popover-title>
+                <div class="flex items-center gap-2">
+                  ${input('data-share-link readonly aria-label="Share link"', "h-8 font-mono text-xs")}
+                  ${button(`${icon("copy")}Copy`, { attrs: "data-share-copy", className: "shrink-0" })}
+                </div>
+                <ul data-share-notes class="grid gap-1 text-xs text-muted-foreground empty:hidden"></ul>
+              </hamur-popover-popup>
+            </hamur-popover-positioner>
+          </hamur-popover-portal>
+        </hamur-popover>
       </div>
-    </hamur-splitter-panel>
-    <hamur-splitter-separator class="${SEPARATOR}"></hamur-splitter-separator>
-    <hamur-splitter-panel value="main" default-size="82" class="${PANEL}">
-      <hamur-splitter orientation="vertical" class="flex min-h-0 flex-1 flex-col">
-        <hamur-splitter-panel value="work" default-size="72" class="${PANEL}">
-          <hamur-splitter data-turns class="flex min-h-0 flex-1">
-            <hamur-splitter-panel value="editor" aria-label="Editor" default-size="50" min-size="20" class="${PANEL}">
-              <hamur-tabs data-tabs inert class="block shrink-0 border-b bg-muted/40">
-                <hamur-tabs-list activate-on-focus aria-label="Open files" class="flex h-9 min-w-0 overflow-x-auto"></hamur-tabs-list>
-              </hamur-tabs>
-              <div data-editor role="tabpanel" class="min-h-0 flex-1 overflow-hidden"></div>
-            </hamur-splitter-panel>
-            <hamur-splitter-separator class="${SEPARATOR}"></hamur-splitter-separator>
-            <hamur-splitter-panel value="preview" aria-label="Preview" default-size="50" min-size="20" class="${PANEL}">
-              <form data-address class="flex h-9 shrink-0 items-center gap-1.5 border-b bg-muted/40 px-1.5">
-                ${input('data-preview-path value="/" aria-label="Preview path" spellcheck="false"', "h-7 font-mono text-xs")}
-                ${button("Go", { type: "submit", className: "h-7 px-2.5 text-xs" })}
-                <a data-open target="_blank" rel="noopener" hidden aria-label="Open in a new tab" title="Open in a new tab" class="${ICON_BUTTON} size-7">${icon("arrow-up-right")}</a>
-              </form>
-              <iframe data-preview title="Preview" allow="cross-origin-isolated; clipboard-write" class="min-h-0 w-full flex-1 border-0 bg-white in-data-dragging:pointer-events-none"></iframe>
-            </hamur-splitter-panel>
-          </hamur-splitter>
+      <hamur-splitter data-layout="code" class="flex min-h-0 flex-1">
+        <hamur-splitter-panel value="files" aria-label="Files" default-size="220px" min-size="160px" collapsible class="${PANEL} bg-sidebar text-sidebar-foreground">
+          ${partHeader(
+            "Files",
+            iconButton("New file", icon("file-plus"), { attrs: "data-new-file disabled", bar: true }) +
+              iconButton("New folder", icon("folder-plus"), { attrs: "data-new-folder disabled", bar: true }),
+          )}
+          <div data-files-skeleton aria-hidden="true" class="grid gap-1 p-1.5">${["w-3/5", "w-4/5", "w-2/5", "w-3/4"].map((width) => `<div class="flex h-7 items-center px-1.5"><div class="h-4 ${width} animate-pulse rounded bg-muted"></div></div>`).join("")}</div>
+          <hamur-tree data-files inert aria-label="Files" expand-on-press disallow-empty-selection class="block min-h-0 flex-1 overflow-auto p-1.5 outline-none"></hamur-tree>
         </hamur-splitter-panel>
         <hamur-splitter-separator class="${SEPARATOR}"></hamur-splitter-separator>
-        <hamur-splitter-panel value="output" aria-label="Output" default-size="28" min-size="10" class="${PANEL}">
-          ${panelHeader(`${icon("terminal", "size-3.5")}Output`)}
-          <pre data-output class="min-h-0 flex-1 overflow-auto px-3 py-2 font-mono text-xs leading-5 break-all whitespace-pre-wrap"></pre>
+        <hamur-splitter-panel value="editor" aria-label="Editor" min-size="30" class="${PANEL}">
+          <hamur-tabs data-tabs inert class="block shrink-0 border-b bg-muted/30">
+            <hamur-tabs-list activate-on-focus aria-label="Open files" class="flex h-9 min-w-0 overflow-x-auto [scrollbar-width:none]"></hamur-tabs-list>
+          </hamur-tabs>
+          <div class="relative min-h-0 flex-1">
+            <div data-editor role="tabpanel" class="absolute inset-0 overflow-hidden"></div>
+            <p data-editor-empty class="absolute inset-0 flex items-center justify-center bg-background text-[13px] text-muted-foreground">Loading files…</p>
+          </div>
+        </hamur-splitter-panel>
+      </hamur-splitter>
+    </hamur-splitter-panel>
+    <hamur-splitter-separator class="${SEPARATOR} max-lg:hidden"></hamur-splitter-separator>
+    <hamur-splitter-panel value="preview" aria-label="Preview" min-size="25" class="${PANEL} max-lg:in-data-[view=code]:hidden">
+      <div class="${BAR}">
+        <span data-preview-status class="relative flex size-2 shrink-0 rounded-full bg-muted-foreground/40 data-[status=ready]:bg-emerald-500 data-[status=stopped]:bg-destructive"><span data-preview-label class="sr-only">Preview starting</span></span>
+        <form data-address class="flex h-8 min-w-0 flex-1 items-center rounded-md bg-muted/50 px-2.5 transition-shadow focus-within:ring-2 focus-within:ring-ring/50">
+          <span data-preview-host class="max-w-[45%] shrink-0 truncate font-mono text-xs text-muted-foreground empty:hidden"></span>
+          <hamur-input class="contents"><input data-preview-path value="/" aria-label="Preview path" spellcheck="false" autocomplete="off" class="h-full min-w-0 flex-1 truncate bg-transparent font-mono text-xs outline-none"></hamur-input>
+        </form>
+        ${iconButton("Reload", icon("rotate-cw"), { attrs: "data-reload disabled", bar: true })}
+        <hamur-toggle-group data-device aria-label="Device" class="flex shrink-0 items-center gap-0.5 max-sm:hidden">
+          <hamur-toggle value="desktop"><button type="button" aria-label="Desktop" title="Desktop" class="${TOGGLE}">${icon("monitor")}</button></hamur-toggle>
+          <hamur-toggle value="phone"><button type="button" aria-label="Phone" title="Phone" class="${TOGGLE}">${icon("smartphone")}</button></hamur-toggle>
+        </hamur-toggle-group>
+        ${iconButton("Open in a new tab", icon("arrow-up-right"), { attrs: "data-open disabled", bar: true })}
+        ${button(`${icon("rotate-ccw")}<span class="max-sm:hidden">Reset</span>`, { attrs: 'data-reset aria-label="Reset"', variant: "ghost", small: true })}
+        ${viewSwitch()}
+      </div>
+      <hamur-splitter data-layout="preview" orientation="vertical" class="flex min-h-0 flex-1 flex-col">
+        <hamur-splitter-panel value="frame" aria-label="App" default-size="70" min-size="20" class="${PANEL}">
+          <div data-stage data-device="desktop" class="group/stage relative flex min-h-0 flex-1 justify-center data-[device=phone]:bg-muted data-[device=phone]:p-4">
+            <iframe data-preview title="Preview" allow="cross-origin-isolated; clipboard-write" class="h-full w-full min-w-0 border-0 bg-white group-data-[device=phone]/stage:w-[390px] group-data-[device=phone]/stage:rounded-md group-data-[device=phone]/stage:border group-data-[device=phone]/stage:shadow-sm in-data-dragging:pointer-events-none"></iframe>
+            <div data-boot class="absolute inset-0 z-10 flex items-center justify-center bg-background/95 p-6 backdrop-blur-sm">
+              <div class="grid w-full max-w-sm gap-3 rounded-md border bg-card p-4 text-card-foreground shadow-sm">
+                <ol aria-live="polite" aria-label="Starting the app" class="grid">${BOOT_STEPS.map(step).join("")}</ol>
+                <p data-status-error hidden role="alert" class="border-t pt-3 text-xs text-destructive"></p>
+                <div class="flex justify-end gap-2 empty:hidden">${button(`${icon("rotate-cw")}Retry`, { attrs: "data-retry hidden", small: true })}${button(`${icon("play")}Restart`, { attrs: "data-restart hidden", small: true })}</div>
+              </div>
+            </div>
+          </div>
+        </hamur-splitter-panel>
+        <hamur-splitter-separator class="${SEPARATOR}"></hamur-splitter-separator>
+        <hamur-splitter-panel value="output" aria-label="Output" default-size="30" min-size="15" collapsed-size="36px" collapsible class="${PANEL}">
+          ${partHeader(
+            "Output",
+            iconButton("Clear", icon("eraser"), { attrs: "data-output-clear", bar: true }) +
+              iconButton(
+                "Collapse",
+                `<span class="flex transition-transform in-data-collapsed:rotate-180">${icon("chevron-down")}</span>`,
+                { attrs: "data-output-collapse", bar: true },
+              ),
+          )}
+          <pre data-output class="min-h-0 flex-1 overflow-auto bg-background px-3 py-2 font-mono text-xs leading-normal break-all whitespace-pre-wrap"></pre>
         </hamur-splitter-panel>
       </hamur-splitter>
     </hamur-splitter-panel>
   </hamur-splitter>
-  <footer aria-live="polite" class="flex min-h-8 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
-    <ol class="flex flex-wrap items-center gap-x-4 gap-y-1">${BOOT_STEPS.map((step) => `<li data-step="${step}" class="${STEP}">${STEP_LABELS[step]}</li>`).join("")}</ol>
-    <p data-status-error hidden class="font-medium text-destructive"></p>
-    ${button("Retry", { attrs: "data-retry hidden", className: "h-6 px-2 text-xs" })}
-    ${button("Restart", { attrs: "data-restart hidden", className: "h-6 px-2 text-xs" })}
-    <ul data-status-notes${notes.length ? "" : " hidden"} class="flex flex-wrap gap-x-3 gap-y-1">${notes.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>
-    <div data-share-result hidden class="ml-auto flex flex-wrap items-center gap-2">
-      ${input('data-share-link readonly aria-label="Share link"', "h-6 w-80 font-mono text-xs")}
-      <ul data-share-notes class="flex flex-wrap gap-x-3"></ul>
-    </div>
-  </footer>
 </div>
+<hamur-menu id="play-row-menu" data-row-actions class="contents">
+  <hamur-menu-portal keep-mounted container="[data-layer]">
+    <hamur-menu-positioner data-row-positioner class="z-50 outline-none">
+      <hamur-menu-popup class="${MENU_POPUP}">
+        <hamur-menu-item data-row-action="rename" class="${MENU_ITEM}">${icon("pencil")}Rename</hamur-menu-item>
+        <hamur-menu-item data-row-action="new-file" class="${MENU_ITEM}">${icon("file-plus")}New file here</hamur-menu-item>
+        <hamur-menu-item data-row-action="new-folder" class="${MENU_ITEM}">${icon("folder-plus")}New folder here</hamur-menu-item>
+        <div role="separator" class="-mx-1 my-1 h-px bg-border"></div>
+        <hamur-menu-item data-row-action="delete" class="${MENU_ITEM} text-destructive data-highlighted:text-destructive [&_svg]:text-destructive">${icon("trash-2")}Delete</hamur-menu-item>
+      </hamur-menu-popup>
+    </hamur-menu-positioner>
+  </hamur-menu-portal>
+</hamur-menu>
 <hamur-toast data-toasts class="contents">
   <hamur-toast-portal>
-    <hamur-toast-viewport class="fixed right-4 bottom-12 z-50 flex w-80 flex-col gap-2 outline-none">
+    <hamur-toast-viewport class="fixed right-4 bottom-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 outline-none">
       <template data-template="toast">
-        <hamur-toast-toast class="block rounded-lg border bg-popover p-3 text-popover-foreground shadow-lg transition-all duration-200 data-ending-style:translate-y-2 data-ending-style:opacity-0 data-starting-style:translate-y-2 data-starting-style:opacity-0">
+        <hamur-toast-toast class="block rounded-md border bg-popover p-3 text-popover-foreground shadow-md transition-all duration-200 data-ending-style:translate-y-2 data-ending-style:opacity-0 data-starting-style:translate-y-2 data-starting-style:opacity-0">
           <hamur-toast-content class="flex items-start gap-3">
             <div class="grid min-w-0 flex-1 gap-0.5">
-              <hamur-toast-title class="block text-sm font-medium"></hamur-toast-title>
-              <hamur-toast-description class="block text-xs text-muted-foreground"></hamur-toast-description>
+              <hamur-toast-title class="block text-[13px] font-medium"></hamur-toast-title>
+              <hamur-toast-description class="block text-xs text-muted-foreground empty:hidden"></hamur-toast-description>
             </div>
             <hamur-toast-close><button type="button" aria-label="Dismiss" class="${ICON_BUTTON}">${icon("x", "size-3.5")}</button></hamur-toast-close>
           </hamur-toast-content>
@@ -145,14 +214,14 @@ export default defineIsland<WorkbenchProps>({
     </hamur-toast-viewport>
   </hamur-toast-portal>
 </hamur-toast>
-<div data-ask-layer class="contents"></div>
+<div data-layer class="contents"></div>
 <hamur-alert-dialog data-ask class="contents">
-  <hamur-alert-dialog-portal keep-mounted container="[data-ask-layer]">
+  <hamur-alert-dialog-portal keep-mounted container="[data-layer]">
     <hamur-alert-dialog-backdrop class="fixed inset-0 z-50 block bg-black/50 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0"></hamur-alert-dialog-backdrop>
-    <hamur-alert-dialog-popup class="fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border bg-background p-6 shadow-lg outline-none transition duration-150 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0">
+    <hamur-alert-dialog-popup class="fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-md border bg-background p-6 shadow-lg outline-none transition duration-150 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0">
       <div class="grid gap-1.5">
         <hamur-alert-dialog-title data-ask-title class="block text-base font-semibold"></hamur-alert-dialog-title>
-        <hamur-alert-dialog-description data-ask-description class="block text-sm text-muted-foreground"></hamur-alert-dialog-description>
+        <hamur-alert-dialog-description data-ask-description class="block text-[13px] text-muted-foreground"></hamur-alert-dialog-description>
       </div>
       <div class="flex justify-end gap-2">
         <hamur-alert-dialog-close>${button("Cancel", { bare: true })}</hamur-alert-dialog-close>
@@ -161,7 +230,7 @@ export default defineIsland<WorkbenchProps>({
     </hamur-alert-dialog-popup>
   </hamur-alert-dialog-portal>
 </hamur-alert-dialog>
-${FILE_KINDS.map(treeFile).join("")}${treeFolder()}${TREE_FIELD}${tab()}`,
+${FILE_KINDS.map(treeFile).join("")}${treeFolder()}${TREE_FIELD}${FILE_KINDS.map(tab).join("")}`,
   hydrate(el, props) {
     let stop: (() => Promise<void>) | undefined
     let gone = false

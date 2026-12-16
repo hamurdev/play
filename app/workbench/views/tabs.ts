@@ -1,3 +1,4 @@
+import { fileKind } from "../../../shared/tree.ts"
 import type { PlayState } from "../store.ts"
 import { cloneTemplate } from "./templates.ts"
 
@@ -21,7 +22,10 @@ export interface TabCommands {
   close(path: string): void
 }
 
-/** The open files' tabs, each a copy of the island's `tab` template, kept by path while it is open. */
+/**
+ * The open files' tabs, each a copy of the island's `tab` template of its file's kind, kept by path while it is open.
+ * `data-mark` is `unsaved` or `changed` (in the project), which the close button shows as a dot or `!` until hover or focus.
+ */
 export class TabsView {
   readonly #parts = new Map<string, TabParts>()
   readonly #list: Element
@@ -63,7 +67,7 @@ export class TabsView {
     for (const { path, unsaved, changedInProject } of tabs) {
       let parts = this.#parts.get(path)
       if (!parts) {
-        const box = cloneTemplate(this.island, "tab")
+        const box = cloneTemplate(this.island, "tab", fileKind(path))
         parts = {
           box,
           tab: box.querySelector<Valued>("hamur-tabs-tab")!,
@@ -75,9 +79,11 @@ export class TabsView {
         this.#list.append(box)
         this.#parts.set(path, parts)
       }
-      const name = path.slice(path.lastIndexOf("/") + 1)
-      parts.label.textContent = `${name}${changedInProject ? " !" : unsaved ? " •" : ""}`
+      parts.label.textContent = path.slice(path.lastIndexOf("/") + 1)
       parts.label.title = changedInProject ? `${path} changed in the project` : path
+      const mark = changedInProject ? "changed" : unsaved ? "unsaved" : undefined
+      if (mark) parts.box.dataset.mark = mark
+      else delete parts.box.dataset.mark
     }
     this.strip.value = active ?? null
     const label = active ? this.#parts.get(active)?.label.id : undefined

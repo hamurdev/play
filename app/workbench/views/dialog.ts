@@ -11,7 +11,7 @@ type OpenChange = CustomEvent<{ value: boolean; details: { reason: string; event
 
 /**
  * Asks with the island's one `hamur-alert-dialog`, opened by its handle: true for the action, false for Cancel or Escape.
- * Its portal is `keep-mounted` in the island's `[data-ask-layer]`, so its parts are found in the island while it is closed.
+ * Its portal is `keep-mounted` in the island's `[data-layer]`, so its parts are found in the island while it is closed.
  */
 export function createAsk(island: Element): (question: Question) => Promise<boolean> {
   const part = <T extends Element = HTMLElement>(selector: string) => {
