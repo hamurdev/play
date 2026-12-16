@@ -57,7 +57,7 @@ export default defineIsland<WorkbenchProps>({
           <hamur-button disabled><button type="button" data-new-file disabled aria-label="New file" title="New file" class="${ICON_BUTTON} disabled:pointer-events-none disabled:opacity-50">${icons.newFile()}</button></hamur-button>
           <hamur-button disabled><button type="button" data-new-folder disabled aria-label="New folder" title="New folder" class="${ICON_BUTTON} disabled:pointer-events-none disabled:opacity-50">${icons.newFolder()}</button></hamur-button>
         </div>
-        <hamur-tree data-files aria-label="Files" expand-on-press disallow-empty-selection class="block min-h-0 flex-1 overflow-auto p-1.5 outline-none"></hamur-tree>
+        <hamur-tree data-files inert aria-label="Files" expand-on-press disallow-empty-selection class="block min-h-0 flex-1 overflow-auto p-1.5 outline-none"></hamur-tree>
       </div>
     </hamur-splitter-panel>
     <hamur-splitter-separator class="${SEPARATOR}"></hamur-splitter-separator>
@@ -66,7 +66,7 @@ export default defineIsland<WorkbenchProps>({
         <hamur-splitter-panel value="work" default-size="72" class="${PANEL}">
           <hamur-splitter data-turns class="flex min-h-0 flex-1">
             <hamur-splitter-panel value="editor" aria-label="Editor" default-size="50" min-size="20" class="${PANEL}">
-              <hamur-tabs data-tabs class="block shrink-0 border-b bg-muted/40">
+              <hamur-tabs data-tabs inert class="block shrink-0 border-b bg-muted/40">
                 <hamur-tabs-list activate-on-focus aria-label="Open files" class="flex h-9 min-w-0 overflow-x-auto"></hamur-tabs-list>
               </hamur-tabs>
               <div data-editor role="tabpanel" class="min-h-0 flex-1 overflow-hidden"></div>

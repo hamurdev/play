@@ -210,7 +210,7 @@ export class DraftWriter {
   schedule(): void {
     if (this.#stopped || !this.drafts) return
     clearTimeout(this.#timer)
-    this.#timer = setTimeout(() => void this.flush(), DRAFT_DELAY_MS)
+    this.#timer = setTimeout(() => this.flush(), DRAFT_DELAY_MS)
   }
 
   /** Writes now what a scheduled write would have written. */

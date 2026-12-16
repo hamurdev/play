@@ -1,6 +1,7 @@
 import { Vivari, VivariError, type FileSystemTree, type VivariProcess } from "@vivari/core"
 import { bootError, DEV_PORT, READY_TIMEOUT_MS } from "../../shared/boot.ts"
 import { isShown } from "../../shared/project.ts"
+import { describeError } from "./act.ts"
 
 export const APP_DIR = "/home/user/app"
 const TRANSFORM_CACHE_STATS = "/tmp/vivari-transform-cache"
@@ -103,8 +104,9 @@ export class Session implements Runtime {
   }
 
   async install(write: Write): Promise<void> {
+    write("$ bun install\n")
     const install = await this.vivari.spawn("bun", ["install"], { cwd: APP_DIR })
-    pipe(install, write)
+    pipe("bun install", install, write)
     const code = await install.exit
     if (code !== 0) throw new BootError(bootError.install(code))
   }
@@ -124,17 +126,23 @@ export class Session implements Runtime {
       () => clearTimeout(timer),
     )
     ready.finally(stop).catch(() => {})
+    write("$ hamur dev\n")
     try {
       this.#dev = await this.vivari.spawn("bun", ["node_modules/hamur/bin/hamur.ts", "dev"], { cwd: APP_DIR })
     } catch {
       settle?.reject(new BootError(bootError.devExited(127)))
       return { ready }
     }
-    pipe(this.#dev, write)
+    pipe("hamur dev", this.#dev, write)
     const dev = this.#dev
-    void dev.exit.then((code) => {
-      if (this.#dev === dev) settle?.reject(new BootError(bootError.devExited(code)))
-    })
+    dev.exit.then(
+      (code) => {
+        if (this.#dev === dev) settle?.reject(new BootError(bootError.devExited(code)))
+      },
+      (error: unknown) => {
+        if (this.#dev === dev) settle?.reject(new BootError(`hamur dev: ${describeError(error)}`))
+      },
+    )
     return { ready }
   }
 
@@ -204,10 +212,14 @@ export class Session implements Runtime {
   }
 }
 
-function pipe(process: VivariProcess, write: Write): void {
-  void (async () => {
+function pipe(command: string, process: VivariProcess, write: Write): void {
+  ;(async () => {
     for await (const chunk of process.output) write(chunk)
-  })().catch(() => {})
+  })().catch((error: unknown) => {
+    const line = `[play] The output of ${command} stopped: ${describeError(error)}`
+    write(`${line}\n`)
+    console.error(line, error)
+  })
 }
 
 function toTree(files: Record<string, string>): FileSystemTree {

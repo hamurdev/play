@@ -1,5 +1,6 @@
 import { isProjectPath } from "../../shared/link.ts"
 import { isShown, linkFiles } from "../../shared/project.ts"
+import type { RuntimeQueue } from "./queue.ts"
 import type { Runtime } from "./session.ts"
 import type { Store, Tab } from "./store.ts"
 
@@ -16,7 +17,8 @@ const within = (path: string, dir: string) => path === dir || path.startsWith(`$
 
 /**
  * The project model: the text of every file in memory, its diff from the base project, the runtime's changes read by
- * path, the file commands and the tabs open on them. A command changes the model only after the runtime did it.
+ * path, the file commands and the tabs open on them. Every runtime call goes through the queue, and a command changes the
+ * model only after the runtime did it.
  */
 export class Project {
   readonly files = new Map<string, string>()
@@ -26,6 +28,7 @@ export class Project {
 
   constructor(
     private readonly runtime: Runtime,
+    private readonly queue: RuntimeQueue,
     private readonly store: Store,
     readonly base: Record<string, string>,
     files: Record<string, string>,
@@ -103,7 +106,7 @@ export class Project {
    */
   async save(path: string, text: string, confirm: () => Promise<boolean>): Promise<{ before?: string } | undefined> {
     if (this.#tab(path)?.changedInProject && !(await confirm())) return undefined
-    await this.runtime.write(path, text)
+    await this.queue.run(() => this.runtime.write(path, text))
     const before = this.files.get(path)
     this.#setFile(path, text)
     this.#patchTab(path, { unsaved: false, changedInProject: false })
@@ -112,21 +115,21 @@ export class Project {
   }
 
   async create(path: string): Promise<void> {
-    await this.runtime.write(path, "")
+    await this.queue.run(() => this.runtime.write(path, ""))
     this.#setFile(path, "")
     this.#changed()
     this.open(path)
   }
 
   async createFolder(path: string): Promise<void> {
-    await this.runtime.mkdir(path)
+    await this.queue.run(() => this.runtime.mkdir(path))
     this.#addFolder(path)
     this.#changed()
   }
 
   /** Renames a file or a folder; an open tab under it keeps its editor and its place. */
   async rename(from: string, to: string): Promise<void> {
-    await this.runtime.rename(from, to)
+    await this.queue.run(() => this.runtime.rename(from, to))
     const move = (path: string) => (within(path, from) ? to + path.slice(from.length) : path)
     for (const [path, text] of [...this.files])
       if (within(path, from)) {
@@ -151,7 +154,7 @@ export class Project {
 
   /** Deletes a file or a folder and closes the tabs under it. */
   async remove(path: string): Promise<void> {
-    await this.runtime.remove(path)
+    await this.queue.run(() => this.runtime.remove(path))
     this.#drop(path)
     const { tabs, active } = this.store.get()
     const rest = tabs.filter((tab) => !within(tab.path, path))
@@ -163,7 +166,11 @@ export class Project {
    * Reads the paths the runtime reports changed, and nothing else. An open tab with no unsaved text takes the new text,
    * or closes when its file is gone; one with unsaved text keeps it and is marked changed in the project.
    */
-  async applyChanges(paths: readonly string[]): Promise<void> {
+  applyChanges(paths: readonly string[]): Promise<void> {
+    return this.queue.run(() => this.#apply(paths))
+  }
+
+  async #apply(paths: readonly string[]): Promise<void> {
     const changed = new Map<string, string | null>()
     let touched = false
     const queue = [...new Set(paths)].sort()

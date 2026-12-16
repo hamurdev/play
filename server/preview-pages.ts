@@ -43,7 +43,7 @@ export const BRIDGE_PAGE = `<!doctype html>
       announced = true
       tell("vv-bridge-ready")
     })
-    .catch(() => {})
+    .catch((error) => console.error("[play] The preview bridge did not start:", error))
 })()
 </script>
 </body>
@@ -107,7 +107,10 @@ export const BOOT_PAGE = `<!doctype html>
         return say("This load skipped the preview. Reload the tab to open it.")
       location.reload()
     })
-    .catch(() => say("The preview did not start. Keep the playground tab open and reload."))
+    .catch((error) => {
+      console.error("[play] The preview did not start:", error)
+      say("The preview did not start. Keep the playground tab open and reload.")
+    })
 })()
 </script>
 </body>
