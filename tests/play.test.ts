@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test"
 import { createPage, setup, url } from "hamur/test"
+import { LAYOUT_KEY } from "../app/workbench/layout.ts"
 import type { TransformCacheReport } from "../app/workbench/session.ts"
 import { isShown } from "../shared/project.ts"
 import { findChrome, launchChrome, type Chrome, type ColorScheme, type Tab } from "./chrome.ts"
@@ -517,6 +518,85 @@ async function narrow(scheme: ColorScheme): Promise<void> {
     .catch(() => {})
 }
 
+const CLOSED_PARTS =
+  "hamur-alert-dialog-backdrop, hamur-alert-dialog-popup, hamur-popover-popup, hamur-menu-popup, hamur-select-popup, hamur-tooltip-popup, hamur-toast-toast"
+const SHOWN_POPUPS = `[...document.querySelectorAll(${JSON.stringify(CLOSED_PARTS)})].filter((part) => part.checkVisibility()).map((part) => part.localName)`
+const FIRST_LAYOUT = `(() => {
+  const width = (value) => document.querySelector('hamur-splitter-panel[value="' + value + '"]').getBoundingClientRect().width
+  return {
+    styled: document.querySelector('head link[rel="stylesheet"]') !== null && getComputedStyle(document.querySelector("[data-play]")).display === "flex",
+    code: width("code"),
+    preview: width("preview"),
+    files: Math.round(width("files")),
+    separators: [...document.querySelectorAll("hamur-splitter-separator")].map((separator) => {
+      const rect = separator.getBoundingClientRect()
+      return Math.round(Math.min(rect.width, rect.height))
+    }),
+  }
+})()`
+
+/** With the page's scripts off, as before they run: no closed popup shows, the stylesheet applies, and the splitters have their first sizes. */
+async function firstPaint(scheme: ColorScheme): Promise<void> {
+  const tab = await chrome!.open(1440, 900, scheme)
+  await tab.disableScripts()
+  await tab.navigate(url("/"))
+  await tab
+    .screenshot()
+    .then((png) => Bun.write(`${RESULTS}/play-${scheme}-first.png`, png))
+    .catch(() => {})
+  expect(await tab.evaluate<string[]>(SHOWN_POPUPS)).toEqual([])
+  const layout = await tab.evaluate<{
+    styled: boolean
+    code: number
+    preview: number
+    files: number
+    separators: number[]
+  }>(FIRST_LAYOUT)
+  expect(layout.styled).toBe(true)
+  expect(Math.abs(layout.code / (layout.code + layout.preview) - 0.55)).toBeLessThan(0.005)
+  expect(layout.files).toBe(220)
+  expect(layout.separators).toEqual([1, 1, 1])
+}
+
+/**
+ * Adds up the document's layout shifts from its start, as CLS counts them; `playLayoutShift()` reads the total and
+ * `playLayoutShifts()` each shift, one line with its time, value and each moved node with its box before and after.
+ */
+const LAYOUT_SHIFT = `(() => {
+  let total = 0
+  const lines = []
+  const box = (rect) => [rect.x, rect.y, rect.width, rect.height].map(Math.round).join(",")
+  const hooks = (element) =>
+    [...element.attributes]
+      .filter((attribute) => attribute.name.startsWith("data-"))
+      .map((attribute) => "[" + attribute.name + (attribute.value ? "=" + attribute.value.slice(0, 24) : "") + "]")
+      .join("")
+  const own = (element) =>
+    element.localName + hooks(element) + (element.classList.length ? "." + [...element.classList].slice(0, 4).join(".") : "")
+  const describe = (node) => {
+    if (!(node instanceof Element)) return node ? node.nodeName : "a removed node"
+    let hooked = node.parentElement
+    while (hooked && !hooks(hooked)) hooked = hooked.parentElement
+    return own(node) + (hooked ? " in " + own(hooked) : "")
+  }
+  const add = (entries) => {
+    for (const entry of entries) {
+      if (!entry.hadRecentInput) total += entry.value
+      const sources = entry.sources.map((source) => describe(source.node) + " " + box(source.previousRect) + " -> " + box(source.currentRect))
+      lines.push(Math.round(entry.startTime) + " ms " + entry.value.toFixed(4) + (entry.hadRecentInput ? " (after input)" : "") + ": " + sources.join("; "))
+    }
+  }
+  const observer = new PerformanceObserver((list) => add(list.getEntries()))
+  observer.observe({ type: "layout-shift", buffered: true })
+  globalThis.playLayoutShift = () => (add(observer.takeRecords()), total)
+  globalThis.playLayoutShifts = () => (add(observer.takeRecords()), lines)
+})()`
+
+/** A saved layout other than the first, so the first paint must read it as the splitters do. */
+const savedLayout = () =>
+  `if (location.origin === ${JSON.stringify(new URL(url("/")).origin)} && localStorage.getItem(${JSON.stringify(LAYOUT_KEY)}) === null)
+  localStorage.setItem(${JSON.stringify(LAYOUT_KEY)}, ${JSON.stringify(JSON.stringify({ page: { code: 62, preview: 38 } }))})`
+
 async function playground(
   tab: Tab,
   base: Record<string, string>,
@@ -536,6 +616,10 @@ async function playground(
   )
   expect(await tab.evaluate<string>(BOOT_CARD)).toBe("")
   await until("the boot steps did not reach ready", () => tab.evaluate<boolean>(READY))
+  const shift = await tab.evaluate<number>("playLayoutShift()")
+  console.log(`layout shift from the navigation to ready (${scheme}): ${shift.toFixed(4)}`)
+  for (const line of await tab.evaluate<string[]>("playLayoutShifts()")) console.log(`  ${line}`)
+  expect(shift).toBeLessThan(0.02)
   await until("the boot card stayed over the frame after ready", () =>
     tab.evaluate<boolean>('document.querySelector("[data-boot]")?.checkVisibility() === false'),
   )
@@ -617,8 +701,11 @@ for (const scheme of ["light", "dark"] as const)
       expect(heading).toBeTruthy()
 
       chrome = await launchChrome(executable!)
+      await firstPaint(scheme)
       const tab = await chrome.open(1440, 900, scheme)
       await tab.addScript(TRACE)
+      await tab.addScript(LAYOUT_SHIFT)
+      await tab.addScript(savedLayout())
       let link: string
       try {
         link = await playground(tab, base, heading!, scheme)

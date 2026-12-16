@@ -65,7 +65,7 @@ const badge = (name: Badge) => {
 }
 
 const viewSwitch = () =>
-  `<hamur-segment-group data-view-switch value="code" aria-label="Panel" class="flex shrink-0 items-center gap-0.5 rounded-md bg-muted p-0.5 lg:hidden"><hamur-segment-group-item value="code" class="${SEGMENT}">Code</hamur-segment-group-item><hamur-segment-group-item value="preview" class="${SEGMENT}">Preview</hamur-segment-group-item></hamur-segment-group>`
+  `<hamur-segment-group data-view-switch value="code" aria-label="Panel" class="flex shrink-0 items-center gap-0.5 rounded-md bg-muted p-0.5 lg:hidden"><hamur-segment-group-item value="code" data-checked class="${SEGMENT}">Code</hamur-segment-group-item><hamur-segment-group-item value="preview" class="${SEGMENT}">Preview</hamur-segment-group-item></hamur-segment-group>`
 
 // Tailwind finds class names in the source text, so each state's variant is written out in full.
 const STEP_ICONS: [icon: string, className: string][] = [
@@ -85,7 +85,7 @@ export default defineIsland<WorkbenchProps>({
     framework,
   }) => `<div data-play data-view="code" class="flex h-dvh flex-col bg-background font-sans text-[13px] text-foreground antialiased">
   <hamur-splitter data-layout="page" class="flex min-h-0 flex-1">
-    <hamur-splitter-panel value="code" aria-label="Code" default-size="55" min-size="30" class="${PANEL} max-lg:in-data-[view=preview]:hidden">
+    <hamur-splitter-panel value="code" aria-label="Code" default-size="55" min-size="30" class="${PANEL} flex-[var(--size-page-code,55_1_0px)] max-lg:in-data-[view=preview]:hidden">
       <div class="${BAR}">
         ${MARK}<h1 class="shrink-0 text-[13px] font-semibold whitespace-nowrap max-sm:sr-only">Hamur playground</h1>
         <hamur-select data-framework class="contents">
@@ -123,17 +123,17 @@ export default defineIsland<WorkbenchProps>({
         </hamur-popover>
       </div>
       <hamur-splitter data-layout="code" class="flex min-h-0 flex-1">
-        <hamur-splitter-panel value="files" aria-label="Files" default-size="220px" min-size="160px" collapsible class="${PANEL} bg-sidebar text-sidebar-foreground">
+        <hamur-splitter-panel value="files" aria-label="Files" default-size="220px" min-size="160px" collapsible class="relative flex min-h-0 min-w-40 flex-[var(--size-code-files,0_0_220px)] flex-col overflow-hidden bg-sidebar text-sidebar-foreground">
           ${partHeader(
             "Files",
             iconButton("New file", icon("file-plus"), { attrs: "data-new-file disabled", bar: true }) +
               iconButton("New folder", icon("folder-plus"), { attrs: "data-new-folder disabled", bar: true }),
           )}
-          <div data-files-skeleton aria-hidden="true" class="grid gap-1 p-1.5">${["w-3/5", "w-4/5", "w-2/5", "w-3/4"].map((width) => `<div class="flex h-7 items-center px-1.5"><div class="h-4 ${width} animate-pulse rounded bg-muted"></div></div>`).join("")}</div>
+          <div data-files-skeleton aria-hidden="true" class="absolute inset-x-0 top-9 grid gap-1 p-1.5">${["w-3/5", "w-4/5", "w-2/5", "w-3/4"].map((width) => `<div class="flex h-7 items-center px-1.5"><div class="h-4 ${width} animate-pulse rounded bg-muted"></div></div>`).join("")}</div>
           <hamur-tree data-files inert aria-label="Files" expand-on-press disallow-empty-selection class="block min-h-0 flex-1 overflow-auto p-1.5 outline-none"></hamur-tree>
         </hamur-splitter-panel>
-        <hamur-splitter-separator class="${SEPARATOR}"></hamur-splitter-separator>
-        <hamur-splitter-panel value="editor" aria-label="Editor" min-size="30" class="${PANEL}">
+        <hamur-splitter-separator data-orientation="vertical" class="${SEPARATOR}"></hamur-splitter-separator>
+        <hamur-splitter-panel value="editor" aria-label="Editor" min-size="30" class="${PANEL} flex-[var(--size-code-editor,1_1_0px)]">
           <hamur-tabs data-tabs inert class="block h-9 shrink-0 border-b bg-muted/30">
             <hamur-tabs-list activate-on-focus aria-label="Open files" class="flex h-full min-w-0 overflow-x-auto [scrollbar-width:none]"></hamur-tabs-list>
           </hamur-tabs>
@@ -144,8 +144,8 @@ export default defineIsland<WorkbenchProps>({
         </hamur-splitter-panel>
       </hamur-splitter>
     </hamur-splitter-panel>
-    <hamur-splitter-separator class="${SEPARATOR} max-lg:hidden"></hamur-splitter-separator>
-    <hamur-splitter-panel value="preview" aria-label="Preview" min-size="25" class="${PANEL} max-lg:in-data-[view=code]:hidden">
+    <hamur-splitter-separator data-orientation="vertical" class="${SEPARATOR} max-lg:hidden"></hamur-splitter-separator>
+    <hamur-splitter-panel value="preview" aria-label="Preview" min-size="25" class="${PANEL} flex-[var(--size-page-preview,45_1_0px)] max-lg:in-data-[view=code]:hidden">
       <div class="${BAR}">
         <span data-preview-status class="relative flex size-2 shrink-0 rounded-full bg-muted-foreground/40 data-[status=ready]:bg-emerald-500 data-[status=stopped]:bg-destructive"><span data-preview-label class="sr-only">Preview starting</span></span>
         <form data-address class="flex h-8 min-w-0 flex-1 items-center rounded-md bg-muted/50 px-2.5 transition-shadow focus-within:ring-2 focus-within:ring-ring/50">
@@ -161,7 +161,7 @@ export default defineIsland<WorkbenchProps>({
         ${viewSwitch()}
       </div>
       <hamur-splitter data-layout="preview" orientation="vertical" class="flex min-h-0 flex-1 flex-col">
-        <hamur-splitter-panel value="frame" aria-label="App" default-size="70" min-size="20" class="${PANEL}">
+        <hamur-splitter-panel value="frame" aria-label="App" default-size="70" min-size="20" class="${PANEL} flex-[var(--size-preview-frame,70_1_0px)]">
           <div data-stage data-device="desktop" class="group/stage relative flex min-h-0 flex-1 justify-center data-[device=phone]:bg-muted data-[device=phone]:p-4">
             <iframe data-preview title="Preview" allow="cross-origin-isolated; clipboard-write" class="h-full w-full min-w-0 border-0 bg-white group-data-[device=phone]/stage:w-[390px] group-data-[device=phone]/stage:rounded-md group-data-[device=phone]/stage:border group-data-[device=phone]/stage:shadow-sm in-data-dragging:pointer-events-none"></iframe>
             <div data-boot class="absolute inset-0 z-10 flex items-center justify-center bg-background/95 p-6 backdrop-blur-sm">
@@ -174,8 +174,8 @@ export default defineIsland<WorkbenchProps>({
             </div>
           </div>
         </hamur-splitter-panel>
-        <hamur-splitter-separator class="${SEPARATOR}"></hamur-splitter-separator>
-        <hamur-splitter-panel value="output" aria-label="Output" default-size="30" min-size="15" collapsed-size="36px" collapsible class="${PANEL}">
+        <hamur-splitter-separator data-orientation="horizontal" class="${SEPARATOR}"></hamur-splitter-separator>
+        <hamur-splitter-panel value="output" aria-label="Output" default-size="30" min-size="15" collapsed-size="36px" collapsible class="${PANEL} flex-[var(--size-preview-output,30_1_0px)]">
           ${partHeader(
             "Output",
             iconButton("Clear", icon("eraser"), { attrs: "data-output-clear", bar: true }) +
@@ -185,7 +185,7 @@ export default defineIsland<WorkbenchProps>({
                 { attrs: "data-output-collapse", bar: true },
               ),
           )}
-          <pre data-output class="min-h-0 flex-1 overflow-auto bg-background px-3 py-2 font-mono text-xs leading-normal break-all whitespace-pre-wrap"></pre>
+          <pre data-output class="min-h-0 flex-1 overflow-auto bg-background [scrollbar-gutter:stable] px-3 py-2 font-mono text-xs leading-normal break-all whitespace-pre-wrap"></pre>
         </hamur-splitter-panel>
       </hamur-splitter>
     </hamur-splitter-panel>

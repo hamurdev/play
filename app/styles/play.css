@@ -56,6 +56,12 @@
   display: contents;
 }
 
+:where(hamur-alert-dialog-portal, hamur-menu-portal, hamur-popover-portal, hamur-select-portal, hamur-toast-portal):not(
+  :defined
+) {
+  display: none;
+}
+
 [data-tab][data-mark]:not(:hover, :focus-within) [data-tab-close] > svg {
   display: none;
 }
@@ -94,6 +100,7 @@
 }
 
 .cm-editor .cm-lineNumbers .cm-gutterElement {
+  min-width: calc(3ch + 28px);
   padding: 0 12px 0 16px;
 }
 

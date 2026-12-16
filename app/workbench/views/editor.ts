@@ -91,8 +91,9 @@ export function editorState(path: string, text: string, events: EditorEvents): E
   })
 }
 
+/** The view, mounted with an empty tab's gutter so that the first file opened does not move the text. */
 export function createEditor(parent: HTMLElement): EditorView {
-  return new EditorView({ parent, state: EditorState.create({ doc: "" }) })
+  return new EditorView({ parent, state: editorState("", "", { save() {}, change() {} }) })
 }
 
 /**
