@@ -628,6 +628,11 @@ async function playground(
   expect(await tab.evaluate<string>('document.querySelector("[data-preview-label]")?.textContent ?? ""')).toBe(
     "Preview ready",
   )
+  expect(
+    await tab.evaluate<boolean>(
+      'document.querySelector("[data-app] hamur-select-trigger button")?.checkVisibility() === false',
+    ),
+  ).toBe(true)
   expect(await tab.evaluate<boolean>(ADDRESS_HOST)).toBe(false)
   expect(await tab.evaluate<string>(FIELD_PATH)).toBe("/")
   expect(

@@ -165,7 +165,7 @@ export default defineIsland<WorkbenchProps>({
               className: "max-w-48 min-w-0 gap-1.5 text-foreground",
             },
           )}</hamur-select-trigger>
-          <hamur-select-portal keep-mounted container="[data-layer]"><hamur-select-positioner class="z-50 outline-none"><hamur-select-popup class="block max-h-80 min-w-(--anchor-width) overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-none"><hamur-select-list data-app-list class="block"></hamur-select-list></hamur-select-popup></hamur-select-positioner></hamur-select-portal>
+          <hamur-select-portal data-app-portal container="[data-layer]"><hamur-select-positioner class="z-50 outline-none"><hamur-select-popup class="block max-h-80 min-w-(--anchor-width) overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-none"><hamur-select-list data-app-list class="block"></hamur-select-list></hamur-select-popup></hamur-select-positioner></hamur-select-portal>
         </hamur-select>
         <form data-address class="flex h-8 min-w-0 flex-1 items-center rounded-md bg-muted/50 px-2.5 transition-shadow focus-within:ring-2 focus-within:ring-ring/50">
           <hamur-input class="contents"><input data-preview-path value="/" aria-label="Preview path" spellcheck="false" autocomplete="off" class="h-full min-w-0 flex-1 truncate bg-transparent font-mono text-xs outline-none"></hamur-input>
