@@ -44,6 +44,8 @@ describe("a project and its base", () => {
     expect(isShown("node_modules/hamur/package.json")).toBe(false)
     expect(isShown(".hamur/tsconfig.json")).toBe(false)
     expect(isShown(".output/server/index.mjs")).toBe(false)
+    expect(isShown(".data/kv/counter")).toBe(false)
+    expect(isShown(".data")).toBe(false)
   })
 
   test("only a change of dependencies needs a new install", () => {

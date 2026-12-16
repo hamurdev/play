@@ -193,6 +193,10 @@
   color: var(--tok-meta);
 }
 
+[data-output] > [data-planned] {
+  color: var(--muted-foreground);
+}
+
 [data-ansi~="bold"] {
   font-weight: 700;
 }

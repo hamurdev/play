@@ -12,7 +12,6 @@ const valueOf = (event: Event) => (event as CustomEvent<{ value: unknown; detail
 export class PreviewView {
   readonly #frame: HTMLIFrameElement
   readonly #path: HTMLInputElement
-  readonly #host: HTMLElement
   readonly #stage: HTMLElement
   #current = "/"
 
@@ -25,7 +24,6 @@ export class PreviewView {
     const find = <T extends HTMLElement = HTMLElement>(selector: string) => island.querySelector<T>(selector)!
     this.#frame = find<HTMLIFrameElement>("iframe[data-preview]")
     this.#path = find<HTMLInputElement>("[data-preview-path]")
-    this.#host = find("[data-preview-host]")
     this.#stage = find("[data-stage]")
     const device = find<Valued>("[data-device]")
     device.value = [this.#stage.dataset.device]
@@ -76,8 +74,6 @@ export class PreviewView {
     const target = path.startsWith("/") ? path : `/${path}`
     const src = this.url(target)
     if (src === undefined) return
-    this.#host.textContent = new URL(src).host
-    this.#host.title = this.#host.textContent
     this.#follow(target)
     this.#frame.src = src
   }
