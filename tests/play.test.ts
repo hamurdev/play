@@ -213,7 +213,15 @@ for (const scheme of ["light", "dark"] as const)
       try {
         await second.waitFor('[data-step="files"][data-state="done"]', { timeout: 120_000 })
         await second.waitFor(".cm-content", { timeout: 30_000 })
-        expect(await second.text(".cm-content")).toContain(EDITED)
+        const shown = await until(
+          "the shared edit in the second page's editor",
+          async () => {
+            const text = await second.text(".cm-content")
+            return text.includes(EDITED) ? text : undefined
+          },
+          30_000,
+        )
+        expect(shown).toContain(EDITED)
       } finally {
         await second.close()
       }
