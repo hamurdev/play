@@ -10,7 +10,11 @@ interface TabParts {
   close: HTMLButtonElement
 }
 
-const valueOf = (event: Event) => (event as CustomEvent<{ value: unknown }>).detail.value
+/** The value the user picked; a fallback the tabs make on their own, as while a renamed tab's value changes, is not one. */
+const pickedValue = (event: Event) => {
+  const { value, details } = (event as CustomEvent<{ value: unknown; details?: { reason?: string } }>).detail
+  return details?.reason === "none" ? value : undefined
+}
 
 export interface TabCommands {
   activate(path: string): void
@@ -34,7 +38,7 @@ export class TabsView {
     strip.addEventListener(
       "valuechange",
       (event) => {
-        const path = valueOf(event)
+        const path = pickedValue(event)
         if (typeof path === "string") commands.activate(path)
       },
       { signal },

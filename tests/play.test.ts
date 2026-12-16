@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test"
 import { createPage, setup, url } from "hamur/test"
 import type { TransformCacheReport } from "../app/workbench/session.ts"
+import { escapeHtml } from "../shared/html.ts"
 import { isShown } from "../shared/project.ts"
 import { findChrome, launchChrome, type Chrome, type ColorScheme, type Tab } from "./chrome.ts"
 
@@ -173,6 +174,8 @@ async function report(tab: Tab, scheme: ColorScheme, error: unknown): Promise<vo
       `Status: ${await read(tab.evaluate<string>(STATUS))}`,
       `Confirm dialog: ${await read(tab.evaluate<string>(DIALOG))}`,
       `Draft records: ${await read(tab.evaluate<string>(DRAFT_KEYS))}`,
+      `Tree rows: ${await read(tab.evaluate<string[]>(ROWS).then((rows) => rows.join(", ")))}`,
+      `Tabs: ${await read(tab.evaluate<string[]>(TABS).then((tabs) => tabs.join(", ")))}`,
       "Frames and targets:",
       ...(await tab.frames().catch((failure: unknown) => [`(unreadable: ${message(failure)})`])).map(
         (frame) => `  ${frame}`,
@@ -199,6 +202,8 @@ async function report(tab: Tab, scheme: ColorScheme, error: unknown): Promise<vo
 const selectedFile = 'document.querySelector(\'hamur-tree-item[aria-selected="true"]\')?.dataset.path ?? ""'
 const activeTab = 'document.querySelector(\'hamur-tabs-tab button[aria-selected="true"]\')?.title ?? ""'
 const tabCount = 'document.querySelectorAll("hamur-tabs-tab").length'
+const TABS =
+  '[...document.querySelectorAll("[data-tab]")].map((box) => { const label = box.querySelector("[data-tab-label]"); return box.dataset.path + " " + JSON.stringify(label?.textContent) + " title " + label?.title + (label?.getAttribute("aria-selected") === "true" ? " (active)" : "") })'
 const editorText = 'document.querySelector(".cm-content")?.textContent ?? ""'
 
 /** The file tree, the tabs and the separators, after the edit is saved. */
@@ -472,7 +477,7 @@ async function playground(
 test("the server renders the asked framework, the pinned hamur and the base project's preload, and no link to a missing file", async () => {
   const pkg = (await Bun.file(`${import.meta.dir}/../package.json`).json()) as { dependencies: Record<string, string> }
   const html = await (await fetch(url("/?framework=nope"))).text()
-  expect(html).toContain('Unknown framework "nope"')
+  expect(html).toContain(escapeHtml('Unknown framework "nope"'))
   expect(html).not.toContain("/llms.txt")
   expect(/<span data-version[^>]*>([^<]*)<\/span>/.exec(html)?.[1]).toBe(`hamur ${pkg.dependencies.hamur}`)
   const links = html.match(/<link [^>]*>/g) ?? []
