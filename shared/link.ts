@@ -31,8 +31,8 @@ export async function encodeLink(input: LinkInput, origin: string = LINK_ORIGIN)
   const parts = [`v=${encodeValue(input.version)}`, `files=${toBase64Url(await gzip(json))}`]
   if (input.open?.length) parts.push(`open=${input.open.map(encodeValue).join(",")}`)
   if (input.preview !== undefined) parts.push(`preview=${encodeValue(input.preview)}`)
-  const url = new URL("/", origin)
-  if (input.framework !== "html") url.searchParams.set("framework", input.framework)
+  const url = new URL(origin)
+  if (input.framework !== "html" && url.pathname === "/") url.searchParams.set("framework", input.framework)
   return `${url.href}#${parts.join("&")}`
 }
 
@@ -82,15 +82,19 @@ function isFileRecord(value: unknown): value is Record<string, string | null> {
   return Object.values(value).every((text) => text === null || typeof text === "string")
 }
 
+/** Refuses more paths or bytes of text than a link carries. */
+export function checkLimits(paths: number, bytes: number): void {
+  if (paths > LINK_LIMITS.paths) throw new LinkError(`files: ${paths} paths, at most ${LINK_LIMITS.paths}`)
+  if (bytes > LINK_LIMITS.bytes)
+    throw new LinkError(`files: ${bytes} bytes of text, at most ${LINK_LIMITS.bytes / MIB} MiB`)
+}
+
 function checkFiles(files: Record<string, string | null>): void {
   const paths = Object.keys(files)
-  if (paths.length > LINK_LIMITS.paths)
-    throw new LinkError(`files: ${paths.length} paths, at most ${LINK_LIMITS.paths}`)
   const encoder = new TextEncoder()
   let bytes = 0
   for (const text of Object.values(files)) if (text !== null) bytes += encoder.encode(text).byteLength
-  if (bytes > LINK_LIMITS.bytes)
-    throw new LinkError(`files: ${bytes} bytes of text, at most ${LINK_LIMITS.bytes / MIB} MiB`)
+  checkLimits(paths.length, bytes)
   for (const path of paths) {
     if (!isProjectPath(path)) throw new LinkError(`files: "${path}" is not a path inside the project`)
     if (GENERATED.some((dir) => path.startsWith(dir)))

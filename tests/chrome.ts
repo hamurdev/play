@@ -51,6 +51,8 @@ export interface Tab {
   frames(): Promise<string[]>
   /** Runs `source` in every document the tab loads from now on, before the document's own scripts. */
   addScript(source: string): Promise<void>
+  /** Answers the tab's requests to `origins` with `answer`, so none of them reaches the network. */
+  route(origins: string[], answer: (url: string) => Promise<Response>): Promise<void>
   /** Runs none of the documents' own scripts from now on, as before a page's scripts ran; `evaluate` still works. */
   disableScripts(): Promise<void>
   /** Pauses the tab's main thread and reads where it runs, for a page that answers nothing else; empty when it does not pause either. */
@@ -324,6 +326,28 @@ export async function launchChrome(executable: string): Promise<Chrome> {
         },
         async addScript(source) {
           await send("Page.addScriptToEvaluateOnNewDocument", { source }, page)
+        },
+        async route(origins, answer) {
+          listeners.add(({ method, params, sessionId }) => {
+            if (method !== "Fetch.requestPaused" || sessionId !== page) return
+            const { requestId, request } = params as { requestId: string; request: { url: string } }
+            void (async () => {
+              const response = await answer(request.url)
+              await send(
+                "Fetch.fulfillRequest",
+                {
+                  requestId,
+                  responseCode: response.status,
+                  responseHeaders: [...response.headers].map(([name, value]) => ({ name, value })),
+                  body: Buffer.from(await response.arrayBuffer()).toString("base64"),
+                },
+                page,
+              )
+            })().catch((error: unknown) =>
+              record(`[route] ${request.url}: ${error instanceof Error ? error.message : String(error)}`),
+            )
+          })
+          await send("Fetch.enable", { patterns: origins.map((origin) => ({ urlPattern: `${origin}/*` })) }, page)
         },
         async disableScripts() {
           await send("Emulation.setScriptExecutionDisabled", { value: true }, page)

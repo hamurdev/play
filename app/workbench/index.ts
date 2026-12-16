@@ -12,6 +12,7 @@ import "@hamur/ui-web/toggle"
 import "@hamur/ui-web/toggle-group"
 import "@hamur/ui-web/tree"
 import { BootError, bootError, KEEP_CHANGES, otherVersion } from "../../shared/boot.ts"
+import { importKey, importNotice, importPathOf, importRepository, type GitHubSource } from "../../shared/github.ts"
 import { decodeLink, encodeLink, LinkError, type LinkInput } from "../../shared/link.ts"
 import { hasPreviewOrigin, previewDomain } from "../../shared/preview.ts"
 import { dependenciesChanged, leftOutLine, LONG_LINK, longLinkLine } from "../../shared/project.ts"
@@ -45,6 +46,8 @@ export interface WorkbenchOptions {
   framework: string
   /** Messages of the server's render, such as an unknown framework, raised as toasts. */
   notes?: string[]
+  /** The folder of a GitHub repository the page opens in place of a base project. */
+  github?: GitHubSource
 }
 
 type Valued = HTMLElement & { value: unknown }
@@ -64,8 +67,9 @@ const valueOf = (event: Event) => (event as CustomEvent<{ value: unknown }>).det
  */
 export function startWorkbench(
   root: Element,
-  { version, framework, notes = [] }: WorkbenchOptions,
+  { version, framework: asked, notes = [], github }: WorkbenchOptions,
 ): () => Promise<void> {
+  let framework = asked
   const controller = new AbortController()
   const { signal } = controller
   const island = root as HTMLElement
@@ -267,7 +271,7 @@ export function startWorkbench(
     try {
       href = await encodeLink(
         { framework, version, files, open: state.tabs.map((tab) => tab.path), preview: state.preview.path || "/" },
-        location.origin,
+        github ? `${location.origin}${location.pathname}` : location.origin,
       )
     } catch (error) {
       if (!(error instanceof LinkError)) throw error
@@ -346,8 +350,10 @@ export function startWorkbench(
 
   const run = async () => {
     select.value = framework
-    const baseResponse = fetch(`/base/${framework}.json`, { signal })
-    baseResponse.catch(() => {})
+    const importing = github ? importRepository(github, { version, signal }) : undefined
+    importing?.catch(() => {})
+    const baseResponse = github ? undefined : fetch(`/base/${framework}.json`, { signal })
+    baseResponse?.catch(() => {})
 
     let link: LinkInput | undefined
     if (location.hash.length > 1) {
@@ -364,14 +370,6 @@ export function startWorkbench(
     const drafts = await openDrafts()
     signal.throwIfAborted()
     if (!drafts) note(DRAFTS_OFF)
-    const key = await draftKey(framework, link ? location.hash.slice(1) : undefined)
-    signal.throwIfAborted()
-    writer = new DraftWriter(
-      drafts,
-      key,
-      () => draftRecord(project!, store.get(), textOf, version),
-      () => note(DRAFTS_OFF),
-    )
 
     await boot.step("boot", async () => {
       const domain = previewDomain(location.hostname, location.port)
@@ -381,13 +379,38 @@ export function startWorkbench(
     })
 
     await boot.step("files", async () => {
-      const response = await baseResponse
-      if (!response.ok) throw new BootError(bootError.download(framework, response.status))
-      const base = (await response.json()) as Record<string, string>
+      let base: Record<string, string>
+      let imported: string | undefined
+      if (github && importing) {
+        const result = await importing
+        signal.throwIfAborted()
+        base = result.files
+        framework = result.framework
+        select.value = framework
+        imported = importKey(github, result.sha)
+        history.replaceState(history.state, "", `${importPathOf(github, result.sha)}${location.search}${location.hash}`)
+        const notice = importNotice(result)
+        if (notice) {
+          toaster.manager.add({ title: notice.title, description: notice.lines.join("\n") })
+          for (const line of notice.lines) write(`${line}\n`)
+        }
+      } else {
+        const response = await baseResponse!
+        if (!response.ok) throw new BootError(bootError.download(framework, response.status))
+        base = (await response.json()) as Record<string, string>
+      }
+      const key = await draftKey(framework, link ? location.hash.slice(1) : undefined, imported)
+      signal.throwIfAborted()
+      writer = new DraftWriter(
+        drafts,
+        key,
+        () => draftRecord(project!, store.get(), textOf, version),
+        () => note(DRAFTS_OFF),
+      )
       let draft: DraftRecord | undefined
       if (drafts)
         try {
-          await moveLegacyDraft(localStorage, framework, drafts, version)
+          if (!github) await moveLegacyDraft(localStorage, framework, drafts, version)
           draft = await drafts.get(key)
         } catch {
           note(DRAFTS_OFF)
@@ -416,12 +439,14 @@ export function startWorkbench(
     enable("[data-new-file], [data-new-folder]")
 
     await boot.step("deps", async () => {
-      const manifest = await fetch("/deps/index.json", { signal })
-      if (!manifest.ok) throw new BootError(bootError.download(framework, manifest.status))
-      const entries = Object.values((await manifest.json()) as Record<string, { asset: string }>)
-      const asset = entries.find((entry) => entry.asset === `${framework}.bin`)?.asset ?? `${framework}.bin`
-      const snapshot = await fetch(new URL(asset, manifest.url), { method: "HEAD", signal })
-      if (!snapshot.ok) throw new BootError(bootError.download(framework, snapshot.status))
+      if (!github) {
+        const manifest = await fetch("/deps/index.json", { signal })
+        if (!manifest.ok) throw new BootError(bootError.download(framework, manifest.status))
+        const entries = Object.values((await manifest.json()) as Record<string, { asset: string }>)
+        const asset = entries.find((entry) => entry.asset === `${framework}.bin`)?.asset ?? `${framework}.bin`
+        const snapshot = await fetch(new URL(asset, manifest.url), { method: "HEAD", signal })
+        if (!snapshot.ok) throw new BootError(bootError.download(framework, snapshot.status))
+      }
       await queue.run(() => session!.deps(write))
     })
     const depsStep = find('[data-step="deps"]')
