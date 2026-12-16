@@ -158,7 +158,7 @@ export class Session {
       )
     }
     try {
-      this.#dev = await this.vivari.spawn("bun", ["run", "dev"], {
+      this.#dev = await this.vivari.spawn("bun", [`${HAMUR}/bin/hamur.ts`, "dev"], {
         cwd: APP_DIR,
         ...(DEBUG ? { env: { HAMUR_LOG_LEVEL: "debug" } } : {}),
       })
