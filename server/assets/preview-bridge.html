@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="robots" content="noindex" />
+    <title>Hamur preview bridge</title>
+  </head>
+  <body>
+    <script>
+      ;(() => {
+        const params = new URLSearchParams(location.search)
+        let playground
+        try {
+          playground = new URL(params.get("ide") ?? "").origin
+        } catch {
+          return
+        }
+        if (playground === "null" || window.parent === window || !("serviceWorker" in navigator)) return
+        const asked = params.get("sw") ?? "/sw.js"
+        const script = /^\/[^/]/.test(asked) ? asked : "/sw.js"
+        const worker = navigator.serviceWorker
+        const tell = (type) => window.parent.postMessage({ type }, playground)
+        let announced = false
+        addEventListener("message", (event) => {
+          if (event.origin !== playground || event.data?.type !== "vv-connect" || !event.ports[0]) return
+          worker.controller?.postMessage({ type: "vv-connect" }, [event.ports[0]])
+        })
+        worker.addEventListener("message", (event) => {
+          if (event.data?.type === "vv-need-connect") tell("vv-need-connect")
+        })
+        worker.addEventListener("controllerchange", () => {
+          if (announced) tell("vv-need-connect")
+        })
+        worker
+          .register(script, { scope: "/" })
+          .then(() => worker.ready)
+          .then((registration) => {
+            if (worker.controller) return
+            return new Promise((resolve) => {
+              worker.addEventListener("controllerchange", resolve, { once: true })
+              registration.active?.postMessage({ type: "vv-claim" })
+              setTimeout(resolve, 1500)
+            })
+          })
+          .then(() => {
+            announced = true
+            tell("vv-bridge-ready")
+          })
+          .catch((error) => console.error("[play] The preview bridge did not start:", error))
+      })()
+    </script>
+  </body>
+</html>

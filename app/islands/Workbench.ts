@@ -7,7 +7,12 @@ import "../styles/play.css"
 export interface WorkbenchProps {
   version: string
   frameworks: string[]
+  framework: string
+  notes: string[]
 }
+
+const escapeText = (text: string) =>
+  text.replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]!)
 
 const escape = (text: string) =>
   text.replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char]!)
@@ -22,7 +27,7 @@ const frameworkItem = (name: string) =>
   `<hamur-select-item value="${escape(name)}" class="flex h-8 cursor-default items-center gap-2 rounded-sm px-2 text-sm outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"><hamur-select-item-indicator class="flex size-4 items-center justify-center">${icons.check()}</hamur-select-item-indicator><hamur-select-item-text>${escape(name)}</hamur-select-item-text></hamur-select-item>`
 
 export default defineIsland<WorkbenchProps>({
-  render: ({ version, frameworks }) => `<hamur-tooltip-provider class="contents">
+  render: ({ version, frameworks, framework, notes }) => `<hamur-tooltip-provider class="contents">
 <div class="flex h-dvh flex-col bg-background font-sans text-sm text-foreground antialiased">
   <header class="flex h-12 shrink-0 items-center gap-3 border-b px-3">
     <div class="flex items-center gap-2">
@@ -32,12 +37,12 @@ export default defineIsland<WorkbenchProps>({
     </div>
     <span class="h-5 w-px bg-border" aria-hidden="true"></span>
     <hamur-select data-framework class="contents">
-      <hamur-select-trigger><button type="button" aria-label="Framework" class="${BUTTON} h-8 min-w-28 justify-between px-2.5 font-normal"><hamur-select-value class="truncate"></hamur-select-value>${icons.chevronDown()}</button></hamur-select-trigger>
+      <hamur-select-trigger><button type="button" aria-label="Framework" class="${BUTTON} h-8 min-w-28 justify-between px-2.5 font-normal"><hamur-select-value class="truncate">${escape(framework)}</hamur-select-value>${icons.chevronDown()}</button></hamur-select-trigger>
       <hamur-select-portal><hamur-select-positioner class="z-50 outline-none"><hamur-select-popup class="block max-h-80 min-w-(--anchor-width) overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-none"><hamur-select-list class="block">${frameworks
         .map(frameworkItem)
         .join("")}</hamur-select-list></hamur-select-popup></hamur-select-positioner></hamur-select-portal>
     </hamur-select>
-    <span class="ml-auto rounded-md border px-2 py-0.5 font-mono text-xs text-muted-foreground">hamur ${escape(version)}</span>
+    <span data-version class="ml-auto rounded-md border px-2 py-0.5 font-mono text-xs text-muted-foreground">hamur ${escape(version)}</span>
     <hamur-button><button type="button" data-reset class="${BUTTON}">${icons.reset()}Reset</button></hamur-button>
     <hamur-button disabled><button type="button" data-share disabled class="${BUTTON_PRIMARY}">${icons.link()}Share</button></hamur-button>
   </header>
@@ -87,7 +92,7 @@ export default defineIsland<WorkbenchProps>({
     <p data-status-error hidden class="font-medium text-destructive"></p>
     <hamur-button><button type="button" data-retry hidden class="${BUTTON} h-6 px-2 text-xs">Retry</button></hamur-button>
     <hamur-button><button type="button" data-restart hidden class="${BUTTON} h-6 px-2 text-xs">Restart</button></hamur-button>
-    <ul data-status-notes hidden class="flex flex-wrap gap-x-3 gap-y-1"></ul>
+    <ul data-status-notes${notes.length ? "" : " hidden"} class="flex flex-wrap gap-x-3 gap-y-1">${notes.map((line) => `<li>${escapeText(line)}</li>`).join("")}</ul>
     <div data-share-result hidden class="ml-auto flex flex-wrap items-center gap-2">
       <hamur-input class="contents"><input data-share-link readonly aria-label="Share link" class="${INPUT} h-6 w-80 font-mono text-xs"></hamur-input>
       <ul data-share-notes class="flex flex-wrap gap-x-3"></ul>

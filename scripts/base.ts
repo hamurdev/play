@@ -4,6 +4,20 @@ export const OMIT = ["test/", "AGENTS.md", "CLAUDE.md", ".vscode/"] as const
 export const isOmitted = (path: string): boolean =>
   OMIT.some((entry) => (entry.endsWith("/") ? path.startsWith(entry) : path === entry))
 
+const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] as const
+
+/** `package.json` with `hamur` and every `@hamur/*` it lists at exactly `version`, where `hamur init` may have written a range. */
+export function pinHamur(text: string, version: string): string {
+  const pkg = JSON.parse(text) as Record<string, unknown>
+  for (const field of DEPENDENCY_FIELDS) {
+    const dependencies = pkg[field] as Record<string, string> | undefined
+    if (!dependencies) continue
+    for (const name of Object.keys(dependencies))
+      if (name === "hamur" || name.startsWith("@hamur/")) dependencies[name] = version
+  }
+  return JSON.stringify(pkg, null, 2) + "\n"
+}
+
 /** The files of the app `hamur init` wrote in `dir`, less `OMIT`, as `{ "<path>": "<text>" }` in path order. */
 export async function readBase(dir: string): Promise<Record<string, string>> {
   const paths: string[] = []

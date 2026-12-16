@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { FRAMEWORKS } from "../shared/frameworks.ts"
 import { LOCKFILES } from "../shared/project.ts"
-import { readBase } from "./base.ts"
+import { pinHamur, readBase } from "./base.ts"
 
 const root = join(import.meta.dir, "..")
 const baseDir = join(root, "public", "base")
@@ -81,6 +81,7 @@ window.snapshot = async (framework) => {
     const [output, code] = await Promise.all([install.output.text(), install.exit])
     if (code !== 0) return { code, output }
     const installMs = Math.round(performance.now() - started)
+    const hamur = JSON.parse(await vivari.fs.readFile(APP + "/node_modules/hamur/package.json", "utf-8")).version
     const lockfiles = {}
     for (const name of ${JSON.stringify(LOCKFILES)})
       if (await vivari.fs.exists(\`\${APP}/\${name}\`)) lockfiles[name] = await vivari.fs.readFile(\`\${APP}/\${name}\`, "utf-8")
@@ -99,6 +100,7 @@ window.snapshot = async (framework) => {
     return {
       code,
       output,
+      hamur,
       keys: deps.keys,
       bytes: deps.snapshot.byteLength,
       bytesBefore,
@@ -128,6 +130,7 @@ window.loaded = true
 interface Snapshot {
   code: number
   output: string
+  hamur?: string
   keys?: string[]
   bytes?: number
   bytesBefore?: number
@@ -168,6 +171,7 @@ try {
     ])
     if (code !== 0) fail(`hamur init --framework ${framework} exited with ${code}\n${out}${err}`)
     const base = await readBase(dir)
+    if (base["package.json"]) base["package.json"] = pinHamur(base["package.json"], pinned)
     await Bun.write(join(baseDir, `${framework}.json`), JSON.stringify(base))
     console.log(`base/${framework}.json: ${Object.keys(base).length} files, hamur ${pinned}`)
   }
@@ -219,6 +223,8 @@ try {
     const made = await view.evaluate<Snapshot>(`snapshot(${JSON.stringify(framework)})`)
     if (made.code !== 0 || !made.keys || made.bytes === undefined || !made.lockfiles)
       fail(`the ${framework} base project's dependency snapshot failed with ${made.code}\n${made.output}`)
+    if (made.hamur !== pinned)
+      fail(`The dependency snapshot of ${framework} has hamur ${made.hamur}; package.json pins ${pinned}.`)
     if (!made.cacheEntries) fail(`hamur dev in the ${framework} base project wrote no transform cache`)
     // ensureDeps keys a project on its lockfile and the package manager it names: the base carries the lockfile the snapshot was keyed on.
     const basePath = join(baseDir, `${framework}.json`)

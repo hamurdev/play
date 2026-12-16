@@ -398,6 +398,18 @@ async function playground(
   return link
 }
 
+test("the server renders the asked framework, the pinned hamur and the base project's preload, and no link to a missing file", async () => {
+  const pkg = (await Bun.file(`${import.meta.dir}/../package.json`).json()) as { dependencies: Record<string, string> }
+  const html = await (await fetch(url("/?framework=nope"))).text()
+  expect(html).toContain('Unknown framework "nope"')
+  expect(html).not.toContain("/llms.txt")
+  expect(/<span data-version[^>]*>([^<]*)<\/span>/.exec(html)?.[1]).toBe(`hamur ${pkg.dependencies.hamur}`)
+  const links = html.match(/<link [^>]*>/g) ?? []
+  expect(
+    links.filter((link) => link.includes('rel="preload"') && link.includes('href="/base/html.json"')),
+  ).toHaveLength(1)
+})
+
 for (const scheme of ["light", "dark"] as const)
   test.skipIf(!executable)(
     `the playground runs the base project, shows a saved edit without reloading the preview, and shares it (${scheme})`,
