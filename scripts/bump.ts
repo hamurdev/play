@@ -55,10 +55,17 @@ export async function bump(host: BumpHost): Promise<number> {
       return 1
     }
   }
+  const notes = `https://github.com/productdevbook/hamur/releases/tag/v${latest}`
   pkg.dependencies.hamur = latest
   for (const { name, field } of WITH_HAMUR) pkg[field][name] = latest
   await host.writePackage(`${JSON.stringify(pkg, null, 2)}\n`)
-  await must(["bun", "install"])
+  const install = await host.run(["bun", "install"])
+  if (install.code !== 0) {
+    host.error(
+      `hamur ${latest} does not install in the playground (bun install exited with ${install.code}); apply the breaking changes of its release notes by hand on ${branch}: ${notes}\n${install.stdout}`,
+    )
+    return 1
+  }
   await must(["git", "switch", "--create", branch])
   await must(["git", "add", "package.json", "bun.lock"])
   await must(["git", "commit", "--message", `chore: run hamur ${latest}`])
@@ -74,7 +81,7 @@ export async function bump(host: BumpHost): Promise<number> {
     "--title",
     `chore: run hamur ${latest}`,
     "--body",
-    `Runs the playground on hamur ${latest}: https://github.com/productdevbook/hamur/releases/tag/v${latest}`,
+    `Runs the playground on hamur ${latest}: ${notes}`,
   ])
   await must(["gh", "workflow", "run", "check.yml", "--ref", branch])
   return 0
