@@ -424,9 +424,40 @@ async function reinstallOnce(tab: Tab, base: Record<string, string>): Promise<vo
   await until("hamur dev did not come back after the install", () => tab.evaluate<boolean>(READY), 240_000)
   await Bun.sleep(1000)
   expect(await tab.evaluate<number>(INSTALLS)).toBe(before + 1)
+  expect(await tab.evaluate<{ red: boolean; stack: boolean }>(PLANNED_EXIT)).toEqual({ red: false, stack: false })
+  expect(await tab.evaluate<number>(DATA_ROWS)).toBe(0)
 }
 
 const STEP_RUNNING = 'document.querySelector("[data-step][data-state=running]") !== null'
+
+/** What is wrong with the boot card: its title, one icon per step, a label on one line, a step's time beside its label. */
+const BOOT_CARD = `(() => {
+  const card = document.querySelector("[data-boot]")
+  const problems = []
+  if (card.querySelector("h2")?.textContent !== "Starting the playground") problems.push("no title")
+  for (const step of card.querySelectorAll("[data-step]")) {
+    const name = step.dataset.step
+    const icons = [...step.querySelectorAll("[data-step-icon]")].filter((icon) => icon.checkVisibility())
+    if (icons.length !== 1) problems.push(name + ": " + icons.length + " icons shown")
+    const label = step.querySelector("[data-step-label]").getBoundingClientRect()
+    if (label.height > 20) problems.push(name + ": its label wraps")
+    if (step.dataset.ms === undefined) continue
+    const ms = step.querySelector("[data-step-ms]")
+    if (ms.textContent !== step.dataset.ms + " ms") problems.push(name + ": its time reads " + JSON.stringify(ms.textContent))
+    if (ms.getBoundingClientRect().left < label.right) problems.push(name + ": its time overlaps its label")
+  }
+  return problems.join("; ")
+})()`
+const ADDRESS_HOST =
+  'document.querySelector("[data-preview-host]") !== null || document.querySelector("[data-address]").innerText.includes("--3000-")'
+const PLANNED_EXIT = `(() => {
+  const output = document.querySelector("[data-output]")
+  return {
+    red: [...output.querySelectorAll("[data-ansi~=red]")].some((span) => span.textContent.includes("process.exit called")),
+    stack: output.textContent.includes("assets/process-worker"),
+  }
+})()`
+const DATA_ROWS = `document.querySelectorAll('hamur-tree-item[data-path=".data"], hamur-tree-item[data-path^=".data/"]').length`
 const FIELD_PATH = 'document.querySelector("[data-preview-path]").value'
 const FRAME_WIDTH = 'Math.round(document.querySelector("iframe[data-preview]").getBoundingClientRect().width)'
 
@@ -500,6 +531,10 @@ async function playground(
     .screenshot()
     .then((png) => Bun.write(`${RESULTS}/play-${scheme}-boot.png`, png))
     .catch(() => {})
+  await until("no boot step ended while the boot card was over the frame", () =>
+    tab.evaluate<boolean>('document.querySelector("[data-step][data-ms]") !== null'),
+  )
+  expect(await tab.evaluate<string>(BOOT_CARD)).toBe("")
   await until("the boot steps did not reach ready", () => tab.evaluate<boolean>(READY))
   await until("the boot card stayed over the frame after ready", () =>
     tab.evaluate<boolean>('document.querySelector("[data-boot]")?.checkVisibility() === false'),
@@ -507,6 +542,8 @@ async function playground(
   expect(await tab.evaluate<string>('document.querySelector("[data-preview-label]")?.textContent ?? ""')).toBe(
     "Preview ready",
   )
+  expect(await tab.evaluate<boolean>(ADDRESS_HOST)).toBe(false)
+  expect(await tab.evaluate<string>(FIELD_PATH)).toBe("/")
   expect(
     Number(await tab.evaluate<string>('document.querySelector(\'[data-step="deps"]\')?.dataset.transformCache ?? "0"')),
   ).toBeGreaterThan(0)

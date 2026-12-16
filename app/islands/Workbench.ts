@@ -18,7 +18,7 @@ const icon = (name: string, size = "size-4") => Icon({ name: `lucide:${name}`, c
 
 const KIND_ICONS: Record<FileKind, string> = { code: "file-code", json: "braces", text: "file-text", file: "file" }
 
-const MARK = `<svg viewBox="0 0 32 32" aria-hidden="true" class="size-6 shrink-0"><rect width="32" height="32" rx="7" class="fill-primary"/><path d="M5 23C5 14 9.5 8 16 8C22.5 8 27 14 27 23C23.6 24.2 20 24.6 16 24.6C12 24.6 8.4 24.2 5 23Z" class="fill-primary-foreground"/></svg>`
+const MARK = `<svg viewBox="0 0 32 32" aria-hidden="true" class="size-6 shrink-0"><rect width="32" height="32" rx="7" class="fill-primary"/><path d="M10 9v14M22 9v14M10 16h12" stroke-width="3.5" stroke-linecap="round" fill="none" class="stroke-primary-foreground"/></svg>`
 
 const PANEL = "flex min-h-0 min-w-0 flex-col overflow-hidden"
 const BAR = "flex h-12 shrink-0 items-center gap-2 border-b px-3"
@@ -47,29 +47,36 @@ const treeFolder = () =>
 const TREE_FIELD = `<template data-template="tree-field"><div data-field class="py-0.5 pr-0.5 pl-1.5"><hamur-input class="contents"><input data-field-input spellcheck="false" autocomplete="off" class="h-7 w-full min-w-0 rounded-md border border-input bg-background px-2 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"></hamur-input><p data-field-error role="alert" class="px-0.5 pt-1 text-xs text-destructive empty:hidden"></p></div></template>`
 
 const tab = (kind: FileKind) =>
-  `<template data-template="tab" data-kind="${kind}"><div data-tab class="group/tab relative flex h-full max-w-56 shrink-0 items-center gap-1 border-r pr-1 pl-3 text-muted-foreground transition-colors hover:text-foreground has-aria-selected:bg-background has-aria-selected:text-foreground has-aria-selected:shadow-[inset_0_2px_0_var(--primary)]"><span class="flex">${icon(KIND_ICONS[kind], "size-3.5")}</span><hamur-tabs-tab class="contents"><button type="button" data-tab-label class="h-full min-w-0 cursor-pointer truncate font-mono text-xs outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"></button></hamur-tabs-tab><button type="button" data-tab-close class="${ICON_BUTTON} relative z-10 size-5">${icon("x", "size-3.5")}</button></div></template>`
+  `<template data-template="tab" data-kind="${kind}"><div data-tab class="group/tab relative flex h-full max-w-56 shrink-0 items-center gap-1 border-r pr-1 pl-3 text-muted-foreground transition-colors hover:text-foreground has-aria-selected:bg-background has-aria-selected:text-foreground has-aria-selected:shadow-[inset_0_2px_0_var(--primary)]"><span class="flex">${icon(KIND_ICONS[kind], "size-3.5")}</span><hamur-tabs-tab class="contents"><button type="button" data-tab-label class="h-full min-w-0 cursor-pointer truncate text-[13px] outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"></button></hamur-tabs-tab><button type="button" data-tab-close class="${ICON_BUTTON} relative z-10 size-5">${icon("x", "size-3.5")}</button></div></template>`
 
 const frameworkItem = (name: string) =>
   `<hamur-select-item value="${escapeHtml(name)}" class="${MENU_ITEM}"><hamur-select-item-indicator class="flex size-4 items-center justify-center">${icon("check")}</hamur-select-item-indicator><hamur-select-item-text>${escapeHtml(name)}</hamur-select-item-text></hamur-select-item>`
 
-const BADGE_ICONS: Record<Badge, [string, string]> = {
-  starting: ["loader-circle", "size-3.5 animate-spin"],
-  installing: ["loader-circle", "size-3.5 animate-spin"],
-  ready: ["circle-check", "size-3.5 text-emerald-500"],
-  stopped: ["circle-x", "size-3.5 text-destructive"],
+const BADGE_PARTS: Record<Badge, [icon: string, iconClass: string, shown: string]> = {
+  starting: ["loader-circle", "size-3.5 animate-spin", "group-data-[status=starting]/status:inline-flex"],
+  installing: ["loader-circle", "size-3.5 animate-spin", "group-data-[status=installing]/status:inline-flex"],
+  ready: ["circle-check", "size-3.5 text-emerald-500", "group-data-[status=ready]/status:inline-flex"],
+  stopped: ["circle-x", "size-3.5 text-destructive", "group-data-[status=stopped]/status:inline-flex"],
 }
 
-const badge = (name: Badge) =>
-  `<span class="hidden items-center gap-1.5 group-data-[status=${name}]/status:inline-flex">${icon(...BADGE_ICONS[name])}${BADGES[name]}</span>`
+const badge = (name: Badge) => {
+  const [iconName, iconClass, shown] = BADGE_PARTS[name]
+  return `<span class="hidden items-center gap-1.5 ${shown}">${icon(iconName, iconClass)}${BADGES[name]}</span>`
+}
 
 const viewSwitch = () =>
   `<hamur-segment-group data-view-switch value="code" aria-label="Panel" class="flex shrink-0 items-center gap-0.5 rounded-md bg-muted p-0.5 lg:hidden"><hamur-segment-group-item value="code" class="${SEGMENT}">Code</hamur-segment-group-item><hamur-segment-group-item value="preview" class="${SEGMENT}">Preview</hamur-segment-group-item></hamur-segment-group>`
 
-const stepIcon = (state: string, name: string, className = "") =>
-  `<span class="hidden group-data-[state=${state}]/step:flex ${className}">${icon(name)}</span>`
+// Tailwind finds class names in the source text, so each state's variant is written out in full.
+const STEP_ICONS: [icon: string, className: string][] = [
+  ["circle", "group-data-[state=waiting]/step:flex text-muted-foreground/50"],
+  ["loader-circle", "group-data-[state=running]/step:flex animate-spin text-foreground"],
+  ["circle-check", "group-data-[state=done]/step:flex text-emerald-500"],
+  ["circle-x", "group-data-[state=failed]/step:flex text-destructive"],
+]
 
 const step = (name: (typeof BOOT_STEPS)[number]) =>
-  `<li data-step="${name}" data-state="waiting" class="group/step grid grid-cols-[16px_minmax(0,1fr)_auto] items-start gap-x-2.5 py-1.5 data-ms:after:pt-px data-ms:after:text-xs data-ms:after:text-muted-foreground data-ms:after:tabular-nums data-ms:after:content-[attr(data-ms)_'_ms']">${stepIcon("waiting", "circle", "text-muted-foreground/50")}${stepIcon("running", "loader-circle", "animate-spin text-foreground")}${stepIcon("done", "circle-check", "text-emerald-500")}${stepIcon("failed", "circle-x", "text-destructive")}<div class="grid min-w-0 gap-0.5"><span class="text-[13px] leading-4 text-muted-foreground group-data-[state=done]/step:text-foreground group-data-[state=failed]/step:font-medium group-data-[state=failed]/step:text-destructive group-data-[state=running]/step:font-medium group-data-[state=running]/step:text-foreground">${STEP_LABELS[name]}</span><p data-step-detail class="truncate font-mono text-xs text-muted-foreground empty:hidden"></p></div></li>`
+  `<li data-step="${name}" data-state="waiting" class="group/step grid grid-cols-[16px_minmax(0,1fr)_auto] items-start gap-x-2.5 py-1.5">${STEP_ICONS.map(([iconName, className]) => `<span data-step-icon class="hidden h-4 items-center ${className}">${icon(iconName)}</span>`).join("")}<div class="grid min-w-0 gap-0.5"><span data-step-label class="truncate text-[13px] leading-4 whitespace-nowrap text-muted-foreground group-data-[state=done]/step:text-foreground group-data-[state=failed]/step:font-medium group-data-[state=failed]/step:text-destructive group-data-[state=running]/step:font-medium group-data-[state=running]/step:text-foreground">${STEP_LABELS[name]}</span><p data-step-detail class="truncate font-mono text-xs text-muted-foreground empty:hidden"></p></div><span data-step-ms class="text-right text-xs leading-4 whitespace-nowrap text-muted-foreground tabular-nums"></span></li>`
 
 export default defineIsland<WorkbenchProps>({
   render: ({
@@ -80,7 +87,7 @@ export default defineIsland<WorkbenchProps>({
   <hamur-splitter data-layout="page" class="flex min-h-0 flex-1">
     <hamur-splitter-panel value="code" aria-label="Code" default-size="55" min-size="30" class="${PANEL} max-lg:in-data-[view=preview]:hidden">
       <div class="${BAR}">
-        ${MARK}<h1 class="sr-only">Hamur playground</h1>
+        ${MARK}<h1 class="shrink-0 text-[13px] font-semibold whitespace-nowrap max-sm:sr-only">Hamur playground</h1>
         <hamur-select data-framework class="contents">
           <hamur-select-trigger>${button(
             `<hamur-select-value class="truncate">${escapeHtml(framework)}</hamur-select-value><span class="text-muted-foreground" aria-hidden="true">·</span><span data-version class="font-mono text-xs font-normal text-muted-foreground">${escapeHtml(version)}</span>${icon("chevron-down", "size-4 text-muted-foreground")}`,
@@ -127,8 +134,8 @@ export default defineIsland<WorkbenchProps>({
         </hamur-splitter-panel>
         <hamur-splitter-separator class="${SEPARATOR}"></hamur-splitter-separator>
         <hamur-splitter-panel value="editor" aria-label="Editor" min-size="30" class="${PANEL}">
-          <hamur-tabs data-tabs inert class="block shrink-0 border-b bg-muted/30">
-            <hamur-tabs-list activate-on-focus aria-label="Open files" class="flex h-9 min-w-0 overflow-x-auto [scrollbar-width:none]"></hamur-tabs-list>
+          <hamur-tabs data-tabs inert class="block h-9 shrink-0 border-b bg-muted/30">
+            <hamur-tabs-list activate-on-focus aria-label="Open files" class="flex h-full min-w-0 overflow-x-auto [scrollbar-width:none]"></hamur-tabs-list>
           </hamur-tabs>
           <div class="relative min-h-0 flex-1">
             <div data-editor role="tabpanel" class="absolute inset-0 overflow-hidden"></div>
@@ -142,7 +149,6 @@ export default defineIsland<WorkbenchProps>({
       <div class="${BAR}">
         <span data-preview-status class="relative flex size-2 shrink-0 rounded-full bg-muted-foreground/40 data-[status=ready]:bg-emerald-500 data-[status=stopped]:bg-destructive"><span data-preview-label class="sr-only">Preview starting</span></span>
         <form data-address class="flex h-8 min-w-0 flex-1 items-center rounded-md bg-muted/50 px-2.5 transition-shadow focus-within:ring-2 focus-within:ring-ring/50">
-          <span data-preview-host class="max-w-[45%] shrink-0 truncate font-mono text-xs text-muted-foreground empty:hidden"></span>
           <hamur-input class="contents"><input data-preview-path value="/" aria-label="Preview path" spellcheck="false" autocomplete="off" class="h-full min-w-0 flex-1 truncate bg-transparent font-mono text-xs outline-none"></hamur-input>
         </form>
         ${iconButton("Reload", icon("rotate-cw"), { attrs: "data-reload disabled", bar: true })}
@@ -159,7 +165,8 @@ export default defineIsland<WorkbenchProps>({
           <div data-stage data-device="desktop" class="group/stage relative flex min-h-0 flex-1 justify-center data-[device=phone]:bg-muted data-[device=phone]:p-4">
             <iframe data-preview title="Preview" allow="cross-origin-isolated; clipboard-write" class="h-full w-full min-w-0 border-0 bg-white group-data-[device=phone]/stage:w-[390px] group-data-[device=phone]/stage:rounded-md group-data-[device=phone]/stage:border group-data-[device=phone]/stage:shadow-sm in-data-dragging:pointer-events-none"></iframe>
             <div data-boot class="absolute inset-0 z-10 flex items-center justify-center bg-background/95 p-6 backdrop-blur-sm">
-              <div class="grid w-full max-w-sm gap-3 rounded-md border bg-card p-4 text-card-foreground shadow-sm">
+              <div class="grid w-80 max-w-full gap-3 rounded-md border bg-card p-4 text-card-foreground shadow-sm">
+                <h2 class="text-[13px] font-medium">Starting the playground</h2>
                 <ol aria-live="polite" aria-label="Starting the app" class="grid">${BOOT_STEPS.map(step).join("")}</ol>
                 <p data-status-error hidden role="alert" class="border-t pt-3 text-xs text-destructive"></p>
                 <div class="flex justify-end gap-2 empty:hidden">${button(`${icon("rotate-cw")}Retry`, { attrs: "data-retry hidden", small: true })}${button(`${icon("play")}Restart`, { attrs: "data-restart hidden", small: true })}</div>

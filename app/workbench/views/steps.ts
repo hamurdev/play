@@ -21,6 +21,7 @@ export function createSteps(island: HTMLElement): (state: PlayState) => void {
       item.dataset.state = state
       if (ms === undefined) delete item.dataset.ms
       else item.dataset.ms = String(ms)
+      find(`[data-step="${step}"] [data-step-ms]`).textContent = ms === undefined ? "" : `${ms} ms`
       if (state !== "running") find(`[data-step="${step}"] [data-step-detail]`).textContent = ""
     }
     errorLine.textContent = error ?? ""

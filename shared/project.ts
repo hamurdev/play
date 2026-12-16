@@ -1,5 +1,5 @@
-/** Directories of a project that are made, never written by hand: the file tree hides them and a link refuses them. */
-export const GENERATED_DIRS = ["node_modules", ".hamur", ".output"] as const
+/** Directories of a project that are made, never written by hand (`.data` is hamur dev's storage): the file tree hides them. */
+export const GENERATED_DIRS = ["node_modules", ".hamur", ".output", ".data"] as const
 
 export const LOCKFILES = ["bun.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"] as const
 

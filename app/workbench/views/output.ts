@@ -1,4 +1,5 @@
 import { parseAnsi, type AnsiStyle } from "../../../shared/ansi.ts"
+import { outputLine, type OutputLine } from "../../../shared/output.ts"
 
 const MAX_LINES = 5000
 
@@ -9,11 +10,15 @@ export interface OutputOptions {
   lastLine?: (line: string) => void
 }
 
-/** The merged output of `hamur dev` and of every install, its colours kept, its last 5,000 lines, appended once per frame. */
+/**
+ * The merged output of `hamur dev` and of every install, its colours kept, its last 5,000 lines, appended once per frame;
+ * the runtime's note of a `process.exit` is dim and its stack left out (`outputLine`).
+ */
 export class Output {
   #style: AnsiStyle = {}
   #line: HTMLElement
   #pending: string[] = []
+  #kind: OutputLine = "text"
   readonly #schedule: (flush: () => void) => void
   readonly #lastLine: ((line: string) => void) | undefined
 
@@ -33,6 +38,7 @@ export class Output {
   /** Empties Output; what was written and not drawn yet goes too. */
   clear(): void {
     this.#pending = []
+    this.#kind = "text"
     this.root.replaceChildren()
     this.#line = this.#newLine()
   }
@@ -47,7 +53,7 @@ export class Output {
     for (const segment of segments) {
       segment.text.split("\n").forEach((part, index) => {
         if (index > 0) {
-          this.#line.append("\n")
+          this.#end()
           this.#line = this.#newLine()
         }
         if (part) this.#line.append(piece(part, segment.style))
@@ -60,6 +66,18 @@ export class Output {
       while (line && !line.textContent?.trim()) line = line.previousElementSibling
       this.#lastLine(line?.textContent?.trim() ?? "")
     }
+  }
+
+  #end(): void {
+    const line = this.#line
+    const text = line.textContent ?? ""
+    this.#kind = outputLine(text, this.#kind)
+    if (this.#kind === "stack") return line.remove()
+    if (this.#kind === "exit") {
+      line.textContent = text.trim()
+      line.dataset.planned = ""
+    }
+    line.append("\n")
   }
 
   #newLine(): HTMLElement {
