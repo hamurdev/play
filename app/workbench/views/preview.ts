@@ -1,10 +1,20 @@
+import { navigatedPath } from "../../../shared/preview.ts"
 import type { Store } from "../store.ts"
 
-/** The preview's path field, Go, Open in a new tab and the frame; `url` is the preview origin's URL of a path, once there is one. */
+type Valued = HTMLElement & { value: unknown }
+
+const valueOf = (event: Event) => (event as CustomEvent<{ value: unknown; details: { cancel(): void } }>).detail
+
+/**
+ * The preview's bar and frame: the address, whose path follows the app's own navigations as the runtime reports them,
+ * Reload, the device, Open in a new tab. `url` is the preview origin's URL of a path, once there is one.
+ */
 export class PreviewView {
   readonly #frame: HTMLIFrameElement
   readonly #path: HTMLInputElement
-  readonly #open: HTMLAnchorElement
+  readonly #host: HTMLElement
+  readonly #stage: HTMLElement
+  #current = "/"
 
   constructor(
     island: HTMLElement,
@@ -12,42 +22,70 @@ export class PreviewView {
     private readonly url: (path: string) => string | undefined,
     signal: AbortSignal,
   ) {
-    this.#frame = island.querySelector<HTMLIFrameElement>("iframe[data-preview]")!
-    this.#path = island.querySelector<HTMLInputElement>("[data-preview-path]")!
-    this.#open = island.querySelector<HTMLAnchorElement>("[data-open]")!
-    island.querySelector("[data-address]")!.addEventListener(
-      "submit",
-      (event) => {
-        event.preventDefault()
-        this.show(this.path)
-      },
-      { signal },
-    )
+    const find = <T extends HTMLElement = HTMLElement>(selector: string) => island.querySelector<T>(selector)!
+    this.#frame = find<HTMLIFrameElement>("iframe[data-preview]")
+    this.#path = find<HTMLInputElement>("[data-preview-path]")
+    this.#host = find("[data-preview-host]")
+    this.#stage = find("[data-stage]")
+    const device = find<Valued>("[data-device]")
+    device.value = [this.#stage.dataset.device]
+    const on = (target: EventTarget, type: string, listener: (event: Event) => void) =>
+      target.addEventListener(type, listener, { signal })
+    on(find("[data-address]"), "submit", (event) => {
+      event.preventDefault()
+      this.show(this.#path.value || "/")
+      this.#path.blur()
+    })
+    on(this.#path, "blur", () => (this.#path.value = this.#current))
+    on(find("[data-reload]"), "click", () => this.show(this.#current))
+    on(find("[data-open]"), "click", () => {
+      const src = this.url(this.#current)
+      if (src) open(src, "_blank", "noopener")
+    })
+    on(device, "valuechange", (event) => {
+      const { value, details } = valueOf(event)
+      const [picked] = value as string[]
+      if (picked) this.#stage.dataset.device = picked
+      else details.cancel()
+    })
+    on(window, "message", (event) => {
+      const { source, data } = event as MessageEvent
+      if (source !== null && source === this.#frame.contentWindow) {
+        const path = navigatedPath(data)
+        if (path !== undefined) this.#follow(path)
+      }
+    })
   }
 
   get frame(): HTMLIFrameElement {
     return this.#frame
   }
 
-  /** The path in the field, `/` when it is empty. */
+  /** The path the frame shows, or will show once it loads. */
   get path(): string {
-    return this.#path.value || "/"
+    return this.#current
   }
 
-  /** Puts `path` in the field without loading it. */
+  /** Puts `path` in the address without loading it. */
   set path(path: string) {
-    this.#path.value = path
-    this.store.set({ preview: { ...this.store.get().preview, path } })
+    this.#follow(path)
   }
 
-  /** Loads `path` in the frame. */
+  /** Loads `path` in the frame; the same path loads it again. */
   show(path: string): void {
     const target = path.startsWith("/") ? path : `/${path}`
     const src = this.url(target)
     if (src === undefined) return
-    this.path = target
+    this.#host.textContent = new URL(src).host
+    this.#host.title = this.#host.textContent
+    this.#follow(target)
     this.#frame.src = src
-    this.#open.href = src
-    this.#open.hidden = false
+  }
+
+  #follow(path: string): void {
+    this.#current = path
+    if (document.activeElement !== this.#path) this.#path.value = path
+    this.#path.title = path
+    this.store.set({ preview: { ...this.store.get().preview, path } })
   }
 }

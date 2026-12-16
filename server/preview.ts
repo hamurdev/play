@@ -14,11 +14,16 @@ export const PREVIEW_HEADERS: Record<string, string> = {
 
 export const isPreviewHost = (hostname: string): boolean => PREVIEW_HOST_TEST.test(hostname)
 
-/** Answers the preview origins: the runtime's service worker, the bridge page and, for any other path, the boot page of `server/assets/`. */
+/** The script the runtime's DevTools bootstrap loads first; the page uses the bootstrap's navigation report, not DevTools, so it is empty. */
+export const DEVTOOLS_SCRIPT = "/vv-devtools/chobitsu.js"
+
+/** Answers the preview origins: the runtime's service worker, the bridge page, an empty DevTools script and, for any other path, the boot page of `server/assets/`. */
 export const previewOrigins: Stage = async (request, _ctx, next) => {
   const { hostname, pathname } = new URL(request.url)
   if (!isPreviewHost(hostname)) return next()
   if (pathname === "/sw.js") return isolated(await next())
+  if (pathname === DEVTOOLS_SCRIPT)
+    return isolated(new Response("", { headers: { "content-type": "text/javascript; charset=utf-8" } }))
   const name =
     pathname === "/__vv-bridge.html" || pathname === "/__vv-bridge" ? "preview-bridge.html" : "preview-boot.html"
   const page = await useStorage("assets:server").getItemRaw(name)

@@ -1,10 +1,15 @@
 import "@hamur/ui-web/alert-dialog"
 import "@hamur/ui-web/button"
 import "@hamur/ui-web/input"
+import "@hamur/ui-web/menu"
+import "@hamur/ui-web/popover"
+import "@hamur/ui-web/segment-group"
 import "@hamur/ui-web/select"
 import "@hamur/ui-web/splitter"
 import "@hamur/ui-web/tabs"
 import "@hamur/ui-web/toast"
+import "@hamur/ui-web/toggle"
+import "@hamur/ui-web/toggle-group"
 import "@hamur/ui-web/tree"
 import { BootError, bootError, KEEP_CHANGES, otherVersion } from "../../shared/boot.ts"
 import { decodeLink, encodeLink, LinkError, type LinkInput } from "../../shared/link.ts"
@@ -22,6 +27,7 @@ import {
   startProject,
   type DraftRecord,
 } from "./drafts.ts"
+import { Layout, type Sizes } from "./layout.ts"
 import { Project, type ProjectEvents } from "./project.ts"
 import { RuntimeQueue } from "./queue.ts"
 import { Session } from "./session.ts"
@@ -30,19 +36,25 @@ import { createAsk } from "./views/dialog.ts"
 import { createEditor, editorState, EditorStates } from "./views/editor.ts"
 import { Output } from "./views/output.ts"
 import { PreviewView } from "./views/preview.ts"
-import { createSteps } from "./views/steps.ts"
+import { createSteps, stepDetail } from "./views/steps.ts"
 import { TabsView } from "./views/tabs.ts"
 import { TreeView } from "./views/tree.ts"
 
 export interface WorkbenchOptions {
   version: string
   framework: string
+  /** Messages of the server's render, such as an unknown framework, raised as toasts. */
+  notes?: string[]
 }
 
 type Valued = HTMLElement & { value: unknown }
 type Toaster = HTMLElement & { manager: { add(toast: { title: string; description?: string }): unknown } }
 type Toggled = HTMLElement & { disabled: boolean }
-type Splitter = HTMLElement & { orientation: "horizontal" | "vertical" }
+type Splitter = HTMLElement & {
+  value: Sizes
+  actionsRef: { current: { collapse(panel: string): void; expand(panel: string): void } | null }
+}
+type Positioner = HTMLElement & { align: string; sideOffset: number }
 
 const valueOf = (event: Event) => (event as CustomEvent<{ value: unknown }>).detail.value
 
@@ -50,7 +62,10 @@ const valueOf = (event: Event) => (event as CustomEvent<{ value: unknown }>).det
  * The playground in `root`: boots the runtime, mounts the project, runs hamur dev and wires the editor, preview and Share.
  * The cleanup it returns aborts every listener, timer and boot step, stops hamur dev, then tears the runtime down.
  */
-export function startWorkbench(root: Element, { version, framework }: WorkbenchOptions): () => Promise<void> {
+export function startWorkbench(
+  root: Element,
+  { version, framework, notes = [] }: WorkbenchOptions,
+): () => Promise<void> {
   const controller = new AbortController()
   const { signal } = controller
   const island = root as HTMLElement
@@ -60,8 +75,8 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
   const toaster = find<Toaster>("[data-toasts]")
   const ask = createAsk(root)
   const shareButton = find<HTMLButtonElement>("[data-share]")
-  const notes = find("[data-status-notes]")
-  const output = new Output(find("[data-output]"))
+  const store = createStore()
+  const output = new Output(find("[data-output]"), { lastLine: (line) => stepDetail(island, store.get(), line) })
   const view = createEditor(editor)
   const write = (text: string) => output.write(text)
   const act = createAct({ toast: (toast) => toaster.manager.add(toast), write })
@@ -71,7 +86,6 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
     console.error(line, error)
   }
 
-  const store = createStore()
   const boot = new Boot({ store, signal, write })
   const unlessStopped = (error: unknown) => {
     if (!(error instanceof Stopped)) throw error
@@ -115,12 +129,7 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
     signal,
   )
 
-  const note = (text: string) => {
-    const item = document.createElement("li")
-    item.textContent = text
-    notes.append(item)
-    notes.hidden = false
-  }
+  const note = (text: string) => void toaster.manager.add({ title: text })
 
   const editorEvents = {
     save: () => {
@@ -228,13 +237,27 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
       if (sure) await project.remove(path)
     })
 
+  const shareLink = find<HTMLInputElement>("[data-share-link]")
+
+  const copy = async (href: string) => {
+    const copied = navigator.clipboard
+      ? await navigator.clipboard.writeText(href).then(
+          () => true,
+          () => false,
+        )
+      : false
+    toaster.manager.add(
+      copied ? { title: "Link copied" } : { title: "Link ready", description: "Copy it from the link field." },
+    )
+  }
+
   const share = async () => {
     if (!project) return
     const { files, leftOut } = project.diff()
     const state = store.get()
-    const result = find("[data-share-result]")
     const lines = find("[data-share-notes]")
     lines.replaceChildren()
+    shareLink.value = ""
     const line = (text: string) => {
       const item = document.createElement("li")
       item.textContent = text
@@ -249,22 +272,49 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
     } catch (error) {
       if (!(error instanceof LinkError)) throw error
       line(error.message)
-      result.hidden = false
       return
     }
-    find<HTMLInputElement>("[data-share-link]").value = href
+    shareLink.value = href
     if (leftOut.length) line(leftOutLine(leftOut))
     if (href.length > LONG_LINK) line(longLinkLine(href.length))
-    result.hidden = false
-    const copied = navigator.clipboard
-      ? await navigator.clipboard.writeText(href).then(
-          () => true,
-          () => false,
-        )
-      : false
-    toaster.manager.add(
-      copied ? { title: "Link copied" } : { title: "Link ready", description: "Copy it from the link field." },
-    )
+    await copy(href)
+  }
+
+  const saveAll = () => {
+    for (const tab of store.get().tabs) if (tab.unsaved && !tab.changedInProject) void save(tab.path)
+  }
+
+  const layout = new Layout(safeStorage())
+  const splitters = [...root.querySelectorAll<Splitter>("hamur-splitter[data-layout]")]
+  for (const splitter of splitters) {
+    const sizes = layout.sizes(splitter.dataset.layout!)
+    if (sizes) splitter.value = sizes
+    splitter.actionsRef = { current: null }
+  }
+  const outputPanel = find('hamur-splitter-panel[value="output"]')
+  const collapse = find<HTMLButtonElement>("[data-output-collapse]")
+  const toggleOutput = () => {
+    const actions = find<Splitter>('hamur-splitter[data-layout="preview"]').actionsRef.current
+    if (outputPanel.hasAttribute("data-collapsed")) actions?.expand("output")
+    else actions?.collapse("output")
+  }
+  const labelCollapse = () => {
+    const label = outputPanel.hasAttribute("data-collapsed") ? "Expand Output" : "Collapse Output"
+    collapse.setAttribute("aria-label", label)
+    collapse.title = label
+  }
+
+  const viewSwitches = [...root.querySelectorAll<Valued>("[data-view-switch]")]
+  const page = find("[data-play]")
+  const showPanel = (panel: string) => {
+    page.dataset.view = panel
+    for (const group of viewSwitches) group.value = panel
+    if (panel === "preview") saveAll()
+  }
+
+  for (const positioner of root.querySelectorAll<Positioner>("[data-share-positioner], [data-row-positioner]")) {
+    positioner.align = positioner.matches("[data-share-positioner]") ? "end" : "start"
+    positioner.sideOffset = 4
   }
 
   const switchFramework = async (next: string) => {
@@ -361,6 +411,8 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
     })
     unwatch = session!.watch((paths) => project!.applyChanges(paths).catch(report))
     for (const part of root.querySelectorAll<HTMLElement>("[data-files], [data-tabs]")) part.inert = false
+    find("[data-files-skeleton]").hidden = true
+    showEmpty(store.get())
     enable("[data-new-file], [data-new-folder]")
 
     await boot.step("deps", async () => {
@@ -383,32 +435,41 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
     await loadPreview()
   }
 
-  const enable = (selector: string) => {
+  const setEnabled = (selector: string, on: boolean) => {
     for (const button of root.querySelectorAll<HTMLButtonElement>(selector)) {
-      ;(button.parentElement as Toggled).disabled = false
-      button.disabled = false
+      ;(button.parentElement as Toggled).disabled = !on
+      button.disabled = !on
     }
+  }
+  const enable = (selector: string) => setEnabled(selector, true)
+
+  const emptyEditor = find("[data-editor-empty]")
+  const showEmpty = ({ active }: PlayState) => {
+    emptyEditor.hidden = active !== undefined
+    emptyEditor.textContent = project ? "Open a file from the tree" : "Loading files…"
   }
 
   let last = store.get()
   const stopStore = store.subscribe((state) => {
-    if (state.boot !== last.boot || state.error !== last.error || state.dev !== last.dev) renderSteps(state)
+    if (
+      state.boot !== last.boot ||
+      state.error !== last.error ||
+      state.dev !== last.dev ||
+      state.preview !== last.preview
+    )
+      renderSteps(state)
+    if (state.dev !== last.dev) setEnabled("[data-reload], [data-open]", state.dev.kind === "ready")
     if (state.tabs !== last.tabs || state.active !== last.active) {
       tabs.render(state)
       showEditor(state)
+      showEmpty(state)
       if (state.active !== last.active) tree.select(state.active)
     }
     if (project && (state.tabs !== last.tabs || state.active !== last.active || state.preview !== last.preview))
       writer?.schedule()
     last = state
   })
-
-  const narrow = matchMedia("(max-width: 900px)")
-  const turn = () => {
-    for (const splitter of root.querySelectorAll<Splitter>("hamur-splitter[data-turns]"))
-      splitter.orientation = narrow.matches ? "vertical" : "horizontal"
-  }
-  turn()
+  renderSteps(store.get())
 
   const listeners: [EventTarget, string, EventListener][] = [
     [
@@ -419,7 +480,22 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
         if (typeof next === "string") switchFramework(next).catch(report)
       },
     ],
-    [narrow, "change", turn],
+    ...splitters.map((splitter): [EventTarget, string, EventListener] => [
+      splitter,
+      "valuechange",
+      (event) => {
+        layout.save(splitter.dataset.layout!, valueOf(event) as Sizes)
+        if (splitter.dataset.layout === "preview") requestAnimationFrame(labelCollapse)
+      },
+    ]),
+    ...viewSwitches.map((group): [EventTarget, string, EventListener] => [
+      group,
+      "valuechange",
+      (event) => {
+        const panel = valueOf(event)
+        if (typeof panel === "string") showPanel(panel)
+      },
+    ]),
     [
       find("[data-retry]"),
       "click",
@@ -430,12 +506,17 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
     ],
     [find("[data-restart]"), "click", () => act("restart", undefined, restart)],
     [shareButton, "click", () => act("share", undefined, share)],
+    [find("[data-share-copy]"), "click", () => void (shareLink.value && copy(shareLink.value))],
     [find("[data-reset]"), "click", () => act("reset", undefined, reset)],
     [find("[data-new-file]"), "click", () => tree.create(false)],
     [find("[data-new-folder]"), "click", () => tree.create(true)],
+    [find("[data-output-clear]"), "click", () => output.clear()],
+    [collapse, "click", toggleOutput],
     [window, "pagehide", () => writer?.flush()],
   ]
   for (const [target, type, listener] of listeners) target.addEventListener(type, listener, { signal })
+  for (const text of notes) note(text)
+  requestAnimationFrame(labelCollapse)
 
   run().catch((error: unknown) => {
     if (error instanceof Stopped || signal.aborted) return
@@ -450,5 +531,14 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
     detach?.()
     view.destroy()
     await boot.stop().catch((error: unknown) => console.error("[play] The teardown failed", error))
+  }
+}
+
+/** `localStorage`, or none where the window refuses it (a sandbox, a privacy setting). */
+function safeStorage(): Storage | undefined {
+  try {
+    return localStorage
+  } catch {
+    return undefined
   }
 }

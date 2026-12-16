@@ -43,8 +43,32 @@
   }
 }
 
-:where(hamur-button, hamur-input, hamur-tabs-tab, hamur-select-trigger, hamur-alert-dialog-close):not(:defined) {
+:where(
+  hamur-button,
+  hamur-input,
+  hamur-tabs-tab,
+  hamur-select-trigger,
+  hamur-alert-dialog-close,
+  hamur-popover-trigger,
+  hamur-menu-trigger,
+  hamur-toggle
+):not(:defined) {
   display: contents;
+}
+
+[data-tab][data-mark]:not(:hover, :focus-within) [data-tab-close] > svg {
+  display: none;
+}
+
+[data-tab][data-mark]:not(:hover, :focus-within) [data-tab-close]::after {
+  content: "●";
+  font-size: 8px;
+}
+
+[data-tab][data-mark="changed"]:not(:hover, :focus-within) [data-tab-close]::after {
+  content: "!";
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .cm-editor {

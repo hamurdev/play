@@ -3,7 +3,7 @@ import { createRouteRules } from "hamur/kit"
 import type { PipelineContext } from "hamur/pipeline"
 import { mountStorage, type StorageDriver } from "hamur/server"
 import config from "../hamur.config.ts"
-import { PREVIEW_HEADERS, isPreviewHost, previewOrigins } from "./preview.ts"
+import { DEVTOOLS_SCRIPT, PREVIEW_HEADERS, isPreviewHost, previewOrigins } from "./preview.ts"
 
 const readOnly = () => Promise.reject(new Error("server/assets is read-only"))
 const file = (key: string) => Bun.file(`${import.meta.dir}/assets/${key.split(":").join("/")}`)
@@ -56,6 +56,13 @@ describe("the preview origins", () => {
       expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8")
       expectPreviewHeaders(response)
     }
+  })
+
+  test("the DevTools script that carries the navigation report is an empty script", async () => {
+    const response = await answer(`https://k3f9a2xh--3000-play.hamur.dev${DEVTOOLS_SCRIPT}`)
+    expect(await response.text()).toBe("")
+    expect(response.headers.get("content-type")).toBe("text/javascript; charset=utf-8")
+    expectPreviewHeaders(response)
   })
 
   test("every other path of a preview origin is the boot page", async () => {
