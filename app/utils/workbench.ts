@@ -1,4 +1,13 @@
 import type { EditorState } from "@codemirror/state"
+import "@hamur/ui-web/alert-dialog"
+import "@hamur/ui-web/button"
+import "@hamur/ui-web/input"
+import "@hamur/ui-web/select"
+import "@hamur/ui-web/splitter"
+import "@hamur/ui-web/tabs"
+import "@hamur/ui-web/toast"
+import "@hamur/ui-web/tooltip"
+import "@hamur/ui-web/tree"
 import {
   BOOT_STEPS,
   bootError,
@@ -18,9 +27,12 @@ import {
   longLinkLine,
   tabsToOpen,
 } from "../../shared/project.ts"
+import { ask } from "./ask.ts"
 import { createEditor, editorState } from "./editor.ts"
+import { icons } from "./icons.ts"
 import { Output } from "./output.ts"
 import { BootError, Session } from "./session.ts"
+import { ICON_BUTTON } from "./ui.ts"
 
 export interface WorkbenchOptions {
   version: string
@@ -31,10 +43,69 @@ const draftKey = (framework: string) => `hamur-play:draft:${framework}`
 
 class Stopped extends Error {}
 
+type Valued = HTMLElement & { value: unknown }
+type Tree = Valued & { expanded: unknown[] }
+type TreeItem = Valued & { selectable?: boolean; expandable?: boolean }
+type Splitter = HTMLElement & { orientation: "horizontal" | "vertical" }
+type Toaster = HTMLElement & { manager: { add(toast: { title: string; description?: string }): unknown } }
+type Toggled = HTMLElement & { disabled: boolean }
+type Positioner = HTMLElement & { sideOffset: number }
+
+interface Entry {
+  path: string
+  folder: boolean
+  children: Entry[]
+}
+
+const valueOf = (event: Event) => (event as CustomEvent<{ value: unknown }>).detail.value
+
+const element = (tag: string, className = ""): HTMLElement => {
+  const created = document.createElement(tag)
+  if (className) created.className = className
+  return created
+}
+
+/** A press inside a tree row that the row must not also take as its own (a selection, a toggle). */
+const keepFromTree = (event: Event) => (event as Event & { preventBaseUIHandler?(): void }).preventBaseUIHandler?.()
+
+function iconButton(label: string, name: string, icon: string, run: () => void): HTMLElement {
+  const tooltip = element("hamur-tooltip", "contents")
+  const trigger = element("hamur-tooltip-trigger")
+  const button = document.createElement("button")
+  button.type = "button"
+  button.className = ICON_BUTTON
+  button.setAttribute("aria-label", name)
+  button.innerHTML = icon
+  button.addEventListener("click", (event) => {
+    keepFromTree(event)
+    run()
+  })
+  button.addEventListener("keydown", keepFromTree)
+  trigger.append(button)
+  const portal = element("hamur-tooltip-portal")
+  const positioner = element("hamur-tooltip-positioner", "z-50") as Positioner
+  positioner.sideOffset = 6
+  const popup = element(
+    "hamur-tooltip-popup",
+    "block rounded-md bg-foreground px-2 py-1 text-xs text-background shadow-md transition-opacity duration-100 data-ending-style:opacity-0 data-starting-style:opacity-0",
+  )
+  popup.textContent = label
+  positioner.append(popup)
+  portal.append(positioner)
+  tooltip.append(trigger, portal)
+  return tooltip
+}
+
 /** The playground in `root`: boots the runtime, mounts the project, runs hamur dev and wires the editor, preview and Share. */
 export function startWorkbench(root: Element, { version, frameworks }: WorkbenchOptions): () => void {
   const find = <T extends Element = HTMLElement>(selector: string) => root.querySelector<T>(selector)!
-  const select = find<HTMLSelectElement>("[data-framework]")
+  const select = find<Valued & { items: { label: string; value: string }[] }>("[data-framework]")
+  const tree = find<Tree>("[data-files]")
+  const tabStrip = find<Valued>("[data-tabs]")
+  const tabList = tabStrip.querySelector("hamur-tabs-list")!
+  const editor = find("[data-editor]")
+  const toaster = find<Toaster>("[data-toasts]")
+  const dialog = find<HTMLElement & { open?: boolean }>("[data-ask]")
   const frame = find<HTMLIFrameElement>("iframe[data-preview]")
   const pathInput = find<HTMLInputElement>("[data-preview-path]")
   const openLink = find<HTMLAnchorElement>("[data-open]")
@@ -42,7 +113,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
   const errorLine = find("[data-status-error]")
   const notes = find("[data-status-notes]")
   const output = new Output(find("[data-output]"))
-  const view = createEditor(find("[data-editor]"))
+  const view = createEditor(editor)
   const write = (text: string) => output.write(text)
 
   let session: Session | undefined
@@ -52,6 +123,11 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
   let active: string | undefined
   const tabs = new Map<string, EditorState>()
   const onDisk = new Map<string, string>()
+  const tabParts = new Map<string, { box: HTMLElement; label: HTMLButtonElement }>()
+  let tabIds = 0
+  const expanded = new Set<string>()
+  const folders = new Set<string>()
+  let listed: string | undefined
 
   const note = (text: string) => {
     const item = document.createElement("li")
@@ -121,31 +197,41 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
   }
 
   const renderTabs = () => {
-    const list = find("[data-tabs]")
-    list.replaceChildren(
-      ...[...tabs.keys()].map((path) => {
-        const tab = document.createElement("div")
-        tab.className = "play-tab"
-        tab.dataset.path = path
-        if (path === active) tab.dataset.active = ""
+    for (const [path, part] of tabParts) {
+      if (tabs.has(path)) continue
+      part.box.remove()
+      tabParts.delete(path)
+    }
+    for (const path of tabs.keys()) {
+      let part = tabParts.get(path)
+      if (!part) {
+        const box = element(
+          "div",
+          "flex h-full shrink-0 items-center gap-0.5 border-r pr-1.5 text-muted-foreground has-aria-selected:bg-background has-aria-selected:text-foreground has-aria-selected:shadow-[inset_0_-2px_0_var(--primary)]",
+        )
+        const tab = element("hamur-tabs-tab") as Valued
+        tab.value = path
         const label = document.createElement("button")
         label.type = "button"
-        label.setAttribute("role", "tab")
-        label.setAttribute("aria-selected", String(path === active))
+        label.id = `play-tab-${++tabIds}`
         label.title = path
-        const text = path === active ? view.state.doc.toString() : tabs.get(path)!.doc.toString()
-        label.textContent = `${path.slice(path.lastIndexOf("/") + 1)}${onDisk.get(path) === text ? "" : " •"}`
-        label.addEventListener("click", () => activate(path))
-        const close = document.createElement("button")
-        close.type = "button"
-        close.className = "play-tab-close"
-        close.setAttribute("aria-label", `Close ${path}`)
-        close.textContent = "×"
-        close.addEventListener("click", () => closeTab(path))
-        tab.append(label, close)
-        return tab
-      }),
-    )
+        label.className =
+          "h-full cursor-pointer pl-3 font-mono text-xs whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
+        tab.append(label)
+        box.append(
+          tab,
+          iconButton("Close", `Close ${path}`, icons.close(), () => closeTab(path)),
+        )
+        tabList.append(box)
+        tabParts.set(path, (part = { box, label }))
+      }
+      const text = path === active ? view.state.doc.toString() : tabs.get(path)!.doc.toString()
+      part.label.textContent = `${path.slice(path.lastIndexOf("/") + 1)}${onDisk.get(path) === text ? "" : " •"}`
+    }
+    tabStrip.value = active ?? null
+    const label = active ? tabParts.get(active)?.label.id : undefined
+    if (label) editor.setAttribute("aria-labelledby", label)
+    else editor.removeAttribute("aria-labelledby")
   }
 
   const activate = (path: string) => {
@@ -153,7 +239,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
     active = path
     view.setState(tabs.get(path)!)
     renderTabs()
-    void renderTree()
+    tree.value = path
   }
 
   const closeTab = (path: string) => {
@@ -167,6 +253,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
         active = undefined
         view.setState(editorState("", "", { save() {}, change() {} }))
         renderTabs()
+        tree.value = null
       }
     } else renderTabs()
   }
@@ -178,6 +265,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
         text = new TextDecoder("utf-8", { fatal: true }).decode(await session!.read(path))
       } catch {
         note(`${path} is not UTF-8 text, so the editor does not open it.`)
+        tree.value = active ?? null
         return
       }
       onDisk.set(path, text)
@@ -226,40 +314,79 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
     })
   }
 
-  const renderTree = async () => {
-    if (!session) return
-    const list = find("[data-files]")
-    const paths = await session.list()
-    list.replaceChildren(
-      ...paths.map((entry) => {
-        const folder = entry.endsWith("/")
-        const path = folder ? entry.slice(0, -1) : entry
-        const item = document.createElement("li")
-        item.style.setProperty("--depth", String(path.split("/").length - 1))
-        item.dataset.path = path
-        if (folder) item.dataset.folder = ""
-        if (path === active) item.dataset.active = ""
-        const name = document.createElement("button")
-        name.type = "button"
-        name.className = "play-file"
-        name.textContent = path.slice(path.lastIndexOf("/") + 1)
-        if (!folder) name.addEventListener("click", () => void openFile(path))
-        const rename = action("Rename", path, () => void renameEntry(path))
-        const remove = action("Delete", path, () => void removeEntry(path, folder))
-        item.append(name, rename, remove)
-        return item
-      }),
+  const treeItem = (entry: Entry, depth: number): HTMLElement => {
+    const item = element("hamur-tree-item", "block") as TreeItem
+    item.value = entry.path
+    item.dataset.path = entry.path
+    if (entry.folder) {
+      item.dataset.folder = ""
+      item.selectable = false
+      item.expandable = true
+    }
+    const content = element(
+      "hamur-tree-item-content",
+      "group/row flex h-7 cursor-pointer items-center gap-1.5 rounded-md pr-1 outline-none select-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [:focus-visible>&]:ring-2 [:focus-visible>&]:ring-ring/50 [[aria-selected=true]>&]:bg-sidebar-accent [[aria-selected=true]>&]:font-medium [[aria-selected=true]>&]:text-sidebar-accent-foreground",
     )
+    content.style.paddingInlineStart = `${depth * 12 + 6}px`
+    if (entry.folder) {
+      const toggle = element(
+        "hamur-tree-item-toggle",
+        "flex size-4 items-center justify-center text-muted-foreground transition-transform duration-150 data-expanded:rotate-90",
+      )
+      toggle.innerHTML = icons.chevron("size-3.5")
+      content.append(toggle)
+    } else content.append(element("span", "size-4 shrink-0"))
+    const kind = element("span", "text-muted-foreground")
+    kind.innerHTML = entry.folder ? icons.folder("size-4") : icons.file("size-4")
+    const name = element("hamur-tree-item-text", "min-w-0 flex-1 truncate")
+    name.textContent = entry.path.slice(entry.path.lastIndexOf("/") + 1)
+    const actions = element(
+      "span",
+      "flex items-center opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 [:focus-visible>*>&]:opacity-100",
+    )
+    actions.append(
+      iconButton("Rename", `Rename ${entry.path}`, icons.rename(), () => void renameEntry(entry.path)),
+      iconButton("Delete", `Delete ${entry.path}`, icons.remove(), () => void removeEntry(entry.path, entry.folder)),
+    )
+    content.append(kind, name, actions)
+    item.append(content)
+    if (entry.folder) {
+      const group = element("hamur-tree-group", "block")
+      group.append(...entry.children.map((child) => treeItem(child, depth + 1)))
+      item.append(group)
+    }
+    return item
   }
 
-  const action = (label: string, path: string, run: () => void) => {
-    const button = document.createElement("button")
-    button.type = "button"
-    button.className = "play-file-action"
-    button.textContent = label
-    button.setAttribute("aria-label", `${label} ${path}`)
-    button.addEventListener("click", run)
-    return button
+  const renderTree = async () => {
+    if (!session) return
+    const paths = await session.list()
+    const key = paths.join("\n")
+    if (key === listed) return
+    listed = key
+    const top: Entry[] = []
+    const byPath = new Map<string, Entry>()
+    for (const path of paths) {
+      const folder = path.endsWith("/")
+      const entry: Entry = { path: folder ? path.slice(0, -1) : path, folder, children: [] }
+      if (folder) {
+        byPath.set(entry.path, entry)
+        if (!folders.has(entry.path)) expanded.add(entry.path)
+      }
+      const slash = entry.path.lastIndexOf("/")
+      ;(byPath.get(entry.path.slice(0, Math.max(slash, 0)))?.children ?? top).push(entry)
+    }
+    folders.clear()
+    for (const path of byPath.keys()) folders.add(path)
+    for (const path of expanded) if (!folders.has(path)) expanded.delete(path)
+    const order = (entries: Entry[]): Entry[] => {
+      entries.sort((a, b) => (a.folder === b.folder ? a.path.localeCompare(b.path) : a.folder ? -1 : 1))
+      for (const entry of entries) order(entry.children)
+      return entries
+    }
+    tree.expanded = [...expanded]
+    tree.replaceChildren(...order(top).map((entry) => treeItem(entry, 0)))
+    tree.value = active ?? null
   }
 
   const askPath = (question: string, value: string): string | undefined => {
@@ -309,7 +436,16 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
   }
 
   const removeEntry = async (path: string, folder: boolean) => {
-    if (!session || !confirm(`Delete ${path}${folder ? " and everything in it" : ""}?`)) return
+    if (!session) return
+    const sure = await ask(dialog, {
+      title: `Delete ${path}?`,
+      description: folder
+        ? "The folder and everything in it are deleted from the project."
+        : "The file is deleted from the project.",
+      action: "Delete",
+      destructive: true,
+    })
+    if (!sure) return
     await session.remove(path)
     for (const open of [...tabs.keys()]) if (open === path || open.startsWith(`${path}/`)) closeTab(open)
     await renderTree()
@@ -344,14 +480,21 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
     if (leftOut.length) line(leftOutLine(leftOut))
     if (href.length > LONG_LINK) line(longLinkLine(href.length))
     result.hidden = false
-    await navigator.clipboard?.writeText(href).catch(() => {})
+    const copied = navigator.clipboard
+      ? await navigator.clipboard.writeText(href).then(
+          () => true,
+          () => false,
+        )
+      : false
+    toaster.manager.add(
+      copied ? { title: "Link copied" } : { title: "Link ready", description: "Copy it from the link field." },
+    )
   }
 
-  const switchFramework = async () => {
-    const next = select.value
+  const switchFramework = async (next: string) => {
     if (next === framework) return
     if (session && Object.keys((await changes()).files).length > 0) {
-      if (!confirm(`${KEEP_CHANGES} Open ${next}?`)) {
+      if (!(await ask(dialog, { title: `Open ${next}?`, description: KEEP_CHANGES, action: `Open ${next}` }))) {
         select.value = framework
         return
       }
@@ -369,6 +512,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
         framework = "html"
       }
     }
+    select.items = frameworks.map((name) => ({ label: name, value: name }))
     select.value = framework
 
     let link: LinkInput | undefined
@@ -418,13 +562,54 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
 
     detach = session!.vivari.attachPreview(frame)
     session!.watch(() => void renderTree())
-    for (const button of root.querySelectorAll<HTMLButtonElement>("[data-share], [data-new-file], [data-new-folder]"))
+    for (const button of root.querySelectorAll<HTMLButtonElement>("[data-share], [data-new-file], [data-new-folder]")) {
+      ;(button.parentElement as Toggled).disabled = false
       button.disabled = false
+    }
     await runDev()
   }
 
+  const narrow = matchMedia("(max-width: 900px)")
+  const turn = () => {
+    for (const splitter of root.querySelectorAll<Splitter>("hamur-splitter[data-turns]"))
+      splitter.orientation = narrow.matches ? "vertical" : "horizontal"
+  }
+  turn()
+
   const listeners: [EventTarget, string, EventListener][] = [
-    [select, "change", () => void switchFramework()],
+    [
+      select,
+      "valuechange",
+      (event) => {
+        const next = valueOf(event)
+        if (typeof next === "string") void switchFramework(next)
+      },
+    ],
+    [
+      tree,
+      "valuechange",
+      (event) => {
+        const path = valueOf(event)
+        if (typeof path === "string" && path !== active) void openFile(path)
+      },
+    ],
+    [
+      tree,
+      "expandedchange",
+      (event) => {
+        expanded.clear()
+        for (const path of valueOf(event) as unknown[]) if (typeof path === "string") expanded.add(path)
+      },
+    ],
+    [
+      tabStrip,
+      "valuechange",
+      (event) => {
+        const path = valueOf(event)
+        if (typeof path === "string" && tabs.has(path) && path !== active) activate(path)
+      },
+    ],
+    [narrow, "change", turn],
     [shareButton, "click", () => void share()],
     [find("[data-new-file]"), "click", () => void newFile()],
     [find("[data-new-folder]"), "click", () => void newFolder()],

@@ -15,6 +15,7 @@ export interface BumpHost {
 }
 
 const PACKAGES = ["hamur", "@hamur/adapter-html"] as const
+const MODULES = ["@hamur/tailwind"] as const
 
 /** Opens the pull request that moves the playground to npm's latest `hamur`; resolves the exit code. */
 export async function bump(host: BumpHost): Promise<number> {
@@ -25,7 +26,7 @@ export async function bump(host: BumpHost): Promise<number> {
   }
   const latest = (await must(["npm", "view", "hamur", "dist-tags.latest"])).trim()
   const text = await host.readPackage()
-  const pkg = JSON.parse(text) as { dependencies: Record<string, string> }
+  const pkg = JSON.parse(text) as { dependencies: Record<string, string>; devDependencies: Record<string, string> }
   const pinned = pkg.dependencies.hamur
   if (pinned === latest) {
     host.log(`hamur ${pinned} is the latest release; nothing to do`)
@@ -41,7 +42,13 @@ export async function bump(host: BumpHost): Promise<number> {
     host.error(`@hamur/adapter-html ${latest} is not on npm; hamur and its adapters release together`)
     return 1
   }
+  const tailwind = await host.run(["npm", "view", `@hamur/tailwind@${latest}`, "version"])
+  if (tailwind.code !== 0 || !tailwind.stdout.trim()) {
+    host.error(`@hamur/tailwind ${latest} is not on npm; hamur and its modules release together`)
+    return 1
+  }
   for (const name of PACKAGES) pkg.dependencies[name] = latest
+  for (const name of MODULES) pkg.devDependencies[name] = latest
   await host.writePackage(`${JSON.stringify(pkg, null, 2)}\n`)
   await must(["bun", "install"])
   await must(["git", "switch", "--create", branch])

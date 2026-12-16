@@ -1,11 +1,13 @@
 import { afterAll, expect, test } from "bun:test"
 import { createPage, setup, url } from "hamur/test"
-import { findChrome, launchChrome, type Chrome, type Tab } from "./chrome.ts"
+import { isShown } from "../shared/project.ts"
+import { findChrome, launchChrome, type Chrome, type ColorScheme, type Tab } from "./chrome.ts"
 
 setup({ browser: true, setupTimeout: 300_000 })
 
 const EDITED = "Edited in the playground"
 const EDIT = `export default function Home(): string { return "<h1>${EDITED}</h1>" }`
+const PAGE = "app/pages/index.ts"
 const RESULTS = `${import.meta.dir}/../test-results`
 const executable = findChrome()
 
@@ -41,8 +43,8 @@ const STATUS = `[...document.querySelectorAll("[data-step]")]
   .concat(document.querySelector("[data-status-error]")?.hidden === false ? [document.querySelector("[data-status-error]").textContent] : [])
   .join(", ")`
 
-/** Prints what the page, its frames and workers did, and keeps it with a screenshot under test-results/ for the run's artifact. */
-async function report(tab: Tab, error: unknown): Promise<void> {
+/** Prints what the page, its frames and workers did, and keeps it under test-results/ for the run's artifact. */
+async function report(tab: Tab, scheme: ColorScheme, error: unknown): Promise<void> {
   const read = <T>(work: Promise<T>) => work.catch((failure: unknown) => `(unreadable: ${message(failure)})`)
   const lines = [
     `The playground test failed: ${message(error)}`,
@@ -60,11 +62,71 @@ async function report(tab: Tab, error: unknown): Promise<void> {
   ]
   const text = lines.join("\n")
   console.error(text)
-  await Bun.write(`${RESULTS}/play.log`, text)
-  await Bun.write(`${RESULTS}/play.png`, await tab.screenshot()).catch(() => {})
+  await Bun.write(`${RESULTS}/play-${scheme}.log`, text)
 }
 
-async function playground(tab: Tab, heading: string): Promise<string> {
+const selectedFile = 'document.querySelector(\'hamur-tree-item[aria-selected="true"]\')?.dataset.path ?? ""'
+const activeTab = 'document.querySelector(\'hamur-tabs-tab button[aria-selected="true"]\')?.title ?? ""'
+const tabCount = 'document.querySelectorAll("hamur-tabs-tab").length'
+const editorText = 'document.querySelector(".cm-content")?.textContent ?? ""'
+
+/** The file tree, the tabs and the separators, after the edit is saved. */
+async function parts(tab: Tab, base: Record<string, string>): Promise<void> {
+  const files = Object.keys(base).filter(isShown)
+  const items = await tab.evaluate<string[]>(
+    '[...document.querySelectorAll("hamur-tree-item[data-path]:not([data-folder])")].map((item) => item.dataset.path)',
+  )
+  for (const path of files) expect(items.filter((item) => item === path)).toEqual([path])
+  expect(files.filter((path) => path.split("/").length > 2).length).toBeGreaterThan(0)
+  const unseen = await tab.evaluate<string[]>(
+    '[...document.querySelectorAll("hamur-tree-item[data-path]")].filter((item) => !item.querySelector(":scope > hamur-tree-item-content")?.checkVisibility()).map((item) => item.dataset.path)',
+  )
+  expect(unseen).toEqual([])
+  expect(
+    await tab.evaluate<string[]>(
+      '[...document.querySelectorAll("hamur-tree-item[data-folder]")].filter((item) => item.getAttribute("aria-expanded") !== "true").map((item) => item.dataset.path)',
+    ),
+  ).toEqual([])
+  expect(await tab.evaluate<string>(selectedFile)).toBe(PAGE)
+
+  const second = files.includes("package.json") ? "package.json" : files.find((path) => path !== PAGE)!
+  const line = base[second]!.split("\n")
+    .map((text) => text.trim())
+    .find((text) => text.length > 3)!
+  await tab.click(`hamur-tree-item[data-path="${second}"] > hamur-tree-item-content`)
+  await until("a press on another file did not open its tab", async () =>
+    (await tab.evaluate<number>(tabCount)) === 2 &&
+    (await tab.evaluate<string>(activeTab)) === second &&
+    (await tab.evaluate<string>(editorText)).includes(line)
+      ? true
+      : undefined,
+  )
+  expect(await tab.evaluate<string>(selectedFile)).toBe(second)
+
+  await tab.evaluate("document.querySelector('hamur-tabs-tab button[aria-selected=\"true\"]').focus()")
+  await tab.press("ArrowLeft")
+  await until("ArrowLeft did not move to the first tab", async () =>
+    (await tab.evaluate<string>(activeTab)) === PAGE && (await tab.evaluate<string>(editorText)).includes(EDITED)
+      ? true
+      : undefined,
+  )
+
+  await tab.click(`[aria-label="Close ${second}"]`)
+  await until("closing the tab did not remove it", async () =>
+    (await tab.evaluate<number>(tabCount)) === 1 ? true : undefined,
+  )
+
+  expect(await tab.evaluate<number>('document.querySelectorAll("hamur-splitter-separator").length')).toBe(3)
+  const size = 'document.querySelector("hamur-splitter-separator").getAttribute("aria-valuenow")'
+  await tab.evaluate('document.querySelector("hamur-splitter-separator").focus()')
+  const before = await tab.evaluate<string | null>(size)
+  await tab.press("ArrowRight")
+  await until("ArrowRight on the first separator did not resize its panels", async () =>
+    (await tab.evaluate<string | null>(size)) !== before ? true : undefined,
+  )
+}
+
+async function playground(tab: Tab, base: Record<string, string>, heading: string): Promise<string> {
   await tab.navigate(url("/"))
   await until("the boot steps did not reach ready", () =>
     tab.evaluate<boolean>('document.querySelector(\'[data-step="ready"]\')?.dataset.state === "done"'),
@@ -95,41 +157,74 @@ async function playground(tab: Tab, heading: string): Promise<string> {
   expect(output).not.toContain("Refused")
   expect(output).not.toContain("HAMUR_E")
 
+  await parts(tab, base)
+
   await tab.click("[data-share]")
-  return until(
+  const link = await until(
     "Share gave no link",
     async () => (await tab.evaluate<string>('document.querySelector("[data-share-link]").value')) || undefined,
   )
+  // Headless Chrome may refuse the clipboard, and then the toast says the link is in its field.
+  await until("Share raised no toast", async () =>
+    (
+      await tab.evaluate<string[]>(
+        '[...document.querySelectorAll("hamur-toast-title")].map((title) => title.textContent.trim())',
+      )
+    ).some((title) => title === "Link copied" || title === "Link ready")
+      ? true
+      : undefined,
+  )
+  return link
 }
 
-test.skipIf(!executable)(
-  "the playground runs the base project, shows a saved edit without reloading the preview, and shares it",
-  async () => {
-    const base = (await Bun.file(`${import.meta.dir}/../public/base/html.json`).json()) as Record<string, string>
-    const heading = /<h1[^>]*>([^<]*)<\/h1>/.exec(base["app/pages/index.ts"]!)?.[1]?.trim()
-    expect(heading).toBeTruthy()
+for (const scheme of ["light", "dark"] as const)
+  test.skipIf(!executable)(
+    `the playground runs the base project, shows a saved edit without reloading the preview, and shares it (${scheme})`,
+    async () => {
+      const base = (await Bun.file(`${import.meta.dir}/../public/base/html.json`).json()) as Record<string, string>
+      const heading = /<h1[^>]*>([^<]*)<\/h1>/.exec(base[PAGE]!)?.[1]?.trim()
+      expect(heading).toBeTruthy()
 
-    chrome = await launchChrome(executable!)
-    const tab = await chrome.open(1440, 900)
-    let link: string
-    try {
-      link = await playground(tab, heading!)
-    } catch (error) {
-      await report(tab, error).catch((failure: unknown) => console.error(`The report failed too: ${message(failure)}`))
-      throw error
-    }
-    expect(link.startsWith(`${url("/")}#v=`)).toBe(true)
-    await chrome.close()
-    chrome = undefined
+      chrome = await launchChrome(executable!)
+      const tab = await chrome.open(1440, 900, scheme)
+      let link: string
+      try {
+        link = await playground(tab, base, heading!)
+      } catch (error) {
+        await report(tab, scheme, error).catch((failure: unknown) =>
+          console.error(`The report failed too: ${message(failure)}`),
+        )
+        throw error
+      } finally {
+        await tab
+          .screenshot()
+          .then((png) => Bun.write(`${RESULTS}/play-${scheme}.png`, png))
+          .catch(() => {})
+      }
+      expect(link.startsWith(`${url("/")}#v=`)).toBe(true)
+      await chrome.close()
+      chrome = undefined
 
-    const second = await createPage(link.slice(new URL(link).origin.length), { width: 1440, height: 900, wait: "load" })
-    try {
-      await second.waitFor('[data-step="files"][data-state="done"]', { timeout: 120_000 })
-      await second.waitFor(".cm-content", { timeout: 30_000 })
-      expect(await second.text(".cm-content")).toContain(EDITED)
-    } finally {
-      await second.close()
-    }
-  },
-  300_000,
-)
+      const second = await createPage(link.slice(new URL(link).origin.length), {
+        width: 1440,
+        height: 900,
+        wait: "load",
+      })
+      try {
+        await second.waitFor('[data-step="files"][data-state="done"]', { timeout: 120_000 })
+        await second.waitFor(".cm-content", { timeout: 30_000 })
+        const shown = await until(
+          "the shared edit in the second page's editor",
+          async () => {
+            const text = await second.text(".cm-content")
+            return text.includes(EDITED) ? text : undefined
+          },
+          30_000,
+        )
+        expect(shown).toContain(EDITED)
+      } finally {
+        await second.close()
+      }
+    },
+    300_000,
+  )

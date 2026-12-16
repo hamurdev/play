@@ -15,11 +15,8 @@ export default function Play(): string {
           "Write a Hamur app in the browser: the files, an editor, hamur dev in a runtime of its own, and its preview.",
       },
     ],
-    link: [
-      { rel: "help", href: "/llms.txt" },
-      { rel: "stylesheet", href: "/play.css" },
-    ],
+    link: [{ rel: "help", href: "/llms.txt" }],
   })
-  return `<noscript><p class="play-noscript">The playground runs Bun and hamur dev inside this page, which needs JavaScript. The Hamur docs are at <a href="https://hamur.dev">hamur.dev</a>.</p></noscript>
+  return `<noscript><p class="mx-auto my-12 max-w-xl px-4">The playground runs Bun and hamur dev inside this page, which needs JavaScript. The Hamur docs are at <a href="https://hamur.dev">hamur.dev</a>.</p></noscript>
 ${island(Workbench, { version: pkg.dependencies.hamur, frameworks: [...FRAMEWORKS] })}`
 }
