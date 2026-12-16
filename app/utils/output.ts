@@ -17,7 +17,10 @@ export class Output {
     this.#style = style
     for (const segment of segments) {
       segment.text.split("\n").forEach((part, index) => {
-        if (index > 0) this.#line = this.#newLine()
+        if (index > 0) {
+          this.#line.append("\n")
+          this.#line = this.#newLine()
+        }
         if (part) this.#line.append(piece(part, segment.style))
       })
     }
