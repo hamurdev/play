@@ -1,84 +1,12 @@
 import { describe, expect, test } from "bun:test"
+import { history, undo } from "@codemirror/commands"
+import { EditorState } from "@codemirror/state"
 import { draftKey, draftRecord, DraftWriter, startProject, type DraftRecord, type DraftStore } from "./drafts.ts"
 import { Project, type ProjectEvents } from "./project.ts"
-import type { Runtime } from "./session.ts"
+import { RuntimeQueue } from "./queue.ts"
+import { StandIn } from "./stand-in.ts"
 import { createStore, type Store } from "./store.ts"
-
-const encoder = new TextEncoder()
-
-/** The runtime's file system in memory, with every call it gets. */
-class StandIn implements Runtime {
-  readonly files = new Map<string, Uint8Array>()
-  readonly dirs = new Set<string>()
-  readonly calls: string[] = []
-
-  constructor(files: Record<string, string>) {
-    for (const [path, text] of Object.entries(files)) this.put(path, text)
-  }
-
-  /** A write of a process in the runtime, which the page did not ask for. */
-  put(path: string, text: string): void {
-    this.files.set(path, encoder.encode(text))
-    for (let at = path.indexOf("/"); at !== -1; at = path.indexOf("/", at + 1)) this.dirs.add(path.slice(0, at))
-  }
-
-  /** A delete of a process in the runtime. */
-  drop(path: string): void {
-    for (const key of [...this.files.keys()]) if (key === path || key.startsWith(`${path}/`)) this.files.delete(key)
-    for (const key of [...this.dirs]) if (key === path || key.startsWith(`${path}/`)) this.dirs.delete(key)
-  }
-
-  async mount(files: Record<string, string>) {
-    this.calls.push("mount")
-    for (const [path, text] of Object.entries(files)) this.put(path, text)
-  }
-  async deps() {}
-  async install() {}
-  async startDev() {
-    return { ready: Promise.resolve("") }
-  }
-  async stopDev() {}
-  async read(path: string) {
-    this.calls.push(`read ${path}`)
-    const bytes = this.files.get(path)
-    if (!bytes) throw Object.assign(new Error(`no file ${path}`), { code: "ENOENT" })
-    return bytes
-  }
-  async write(path: string, text: string) {
-    this.calls.push(`write ${path}`)
-    this.put(path, text)
-  }
-  async mkdir(path: string) {
-    this.calls.push(`mkdir ${path}`)
-    this.dirs.add(path)
-  }
-  async rename(from: string, to: string) {
-    this.calls.push(`rename ${from} ${to}`)
-    const move = (path: string) => (path === from || path.startsWith(`${from}/`) ? to + path.slice(from.length) : path)
-    for (const [path, bytes] of [...this.files]) {
-      this.files.delete(path)
-      this.files.set(move(path), bytes)
-    }
-    for (const dir of [...this.dirs]) {
-      this.dirs.delete(dir)
-      this.dirs.add(move(dir))
-    }
-  }
-  async remove(path: string) {
-    this.calls.push(`remove ${path}`)
-    this.drop(path)
-  }
-  async list(dir = "") {
-    this.calls.push(`list ${dir}`)
-    if (dir && !this.dirs.has(dir)) throw Object.assign(new Error(`no folder ${dir}`), { code: "ENOENT" })
-    const under = (path: string) => !dir || path.startsWith(`${dir}/`)
-    return [...[...this.dirs].filter(under).map((path) => `${path}/`), ...[...this.files.keys()].filter(under)].sort()
-  }
-  watch() {
-    return () => {}
-  }
-  teardown() {}
-}
+import { EditorStates } from "./views/editor.ts"
 
 class MemoryDrafts implements DraftStore {
   readonly records = new Map<string, DraftRecord>()
@@ -107,7 +35,7 @@ function workbench(files: Record<string, string> = base, pinned: string[] = []) 
     reload: (path, text) => reloaded.push([path, text]),
     moved: (from, to) => moved.push([from, to]),
   }
-  const project = new Project(runtime, store, base, files, events, pinned)
+  const project = new Project(runtime, new RuntimeQueue(async () => {}), store, base, files, events, pinned)
   return { runtime, store, project, reloaded, moved }
 }
 
@@ -198,6 +126,35 @@ describe("the project model", () => {
     expect(store.get().active).toBe(SERVER)
     expect(project.files.get("app/pages/team.ts")).toBe("about")
     expect(project.files.has(ABOUT)).toBe(false)
+  })
+
+  test("rename keeps the tab's undo history, its place and its being active", async () => {
+    const editors = new EditorStates((_, text) => EditorState.create({ doc: text, extensions: history() }))
+    const store = createStore()
+    const project = new Project(new StandIn(base), new RuntimeQueue(async () => {}), store, base, base, {
+      reload: (path, text) => editors.reload(path, text),
+      moved: (from, to) => editors.moved(from, to),
+    })
+    project.open(PAGE)
+    project.open(ABOUT)
+    const typed = editors.get(ABOUT, () => project.files.get(ABOUT)!).update({ changes: { from: 0, insert: "all " } })
+    editors.set(ABOUT, typed.state)
+    project.edited(ABOUT)
+
+    await project.rename(ABOUT, "app/pages/team.ts")
+    expect(store.get().tabs.map((tab) => tab.path)).toEqual([PAGE, "app/pages/team.ts"])
+    expect(store.get().active).toBe("app/pages/team.ts")
+    let renamed = editors.get("app/pages/team.ts", () => "")
+    expect(renamed.doc.toString()).toBe("all about")
+    expect(
+      undo({
+        state: renamed,
+        dispatch: (transaction) => {
+          renamed = transaction.state
+        },
+      }),
+    ).toBe(true)
+    expect(renamed.doc.toString()).toBe("about")
   })
 
   test("rename of a folder moves the open tabs under it", async () => {

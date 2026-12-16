@@ -312,6 +312,34 @@ async function drafts(tab: Tab, link: string, heading: string): Promise<void> {
   })
 }
 
+const READY = 'document.querySelector(\'[data-step="ready"]\')?.dataset.state === "done"'
+const INSTALLS = `(${OUTPUT}).split("$ bun install").length - 1`
+
+/** Two saves of package.json in a row, with other dependencies than before, run one install. */
+async function reinstallOnce(tab: Tab, base: Record<string, string>): Promise<void> {
+  await until("the boot steps did not reach ready", () => tab.evaluate<boolean>(READY))
+  const before = await tab.evaluate<number>(INSTALLS)
+  const pkg = JSON.parse(base["package.json"]!) as Record<string, unknown>
+  const dependencies = { ...(pkg.dependencies as Record<string, string>) }
+  const [name, range] = Object.entries(dependencies)[0]!
+  delete dependencies[name]
+  const devDependencies = { ...(pkg.devDependencies as Record<string, string> | undefined), [name]: range }
+  const changed = JSON.stringify({ ...pkg, dependencies, devDependencies }, null, 2)
+
+  await tab.click('hamur-tree-item[data-path="package.json"] > hamur-tree-item-content')
+  await until("a press on package.json did not open its tab", async () =>
+    (await tab.evaluate<string>(activeTab)) === "package.json" ? true : undefined,
+  )
+  await replaceText(tab, changed, true)
+  await tab.chord("s", ["Control"])
+  await until("the save of package.json ran no install", async () =>
+    (await tab.evaluate<number>(INSTALLS)) > before ? true : undefined,
+  )
+  await until("hamur dev did not come back after the install", () => tab.evaluate<boolean>(READY), 240_000)
+  await Bun.sleep(1000)
+  expect(await tab.evaluate<number>(INSTALLS)).toBe(before + 1)
+}
+
 async function playground(
   tab: Tab,
   base: Record<string, string>,
@@ -319,9 +347,7 @@ async function playground(
   scheme: ColorScheme,
 ): Promise<string> {
   await tab.navigate(url("/"))
-  await until("the boot steps did not reach ready", () =>
-    tab.evaluate<boolean>('document.querySelector(\'[data-step="ready"]\')?.dataset.state === "done"'),
-  )
+  await until("the boot steps did not reach ready", () => tab.evaluate<boolean>(READY))
   expect(
     Number(await tab.evaluate<string>('document.querySelector(\'[data-step="deps"]\')?.dataset.transformCache ?? "0"')),
   ).toBeGreaterThan(0)
@@ -387,6 +413,7 @@ for (const scheme of ["light", "dark"] as const)
       try {
         link = await playground(tab, base, heading!, scheme)
         await drafts(tab, link, heading!)
+        await reinstallOnce(tab, base)
       } catch (error) {
         await report(tab, scheme, error).catch((failure: unknown) =>
           console.error(`The report failed too: ${message(failure)}`),
@@ -426,5 +453,5 @@ for (const scheme of ["light", "dark"] as const)
         await second.close()
       }
     },
-    300_000,
+    600_000,
   )

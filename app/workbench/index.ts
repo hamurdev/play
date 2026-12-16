@@ -1,4 +1,3 @@
-import type { EditorState } from "@codemirror/state"
 import "@hamur/ui-web/alert-dialog"
 import "@hamur/ui-web/button"
 import "@hamur/ui-web/input"
@@ -24,6 +23,7 @@ import { createEditor, editorState } from "../utils/editor.ts"
 import { icons } from "../utils/icons.ts"
 import { Output } from "../utils/output.ts"
 import { ICON_BUTTON } from "../utils/ui.ts"
+import { createAct, describeError } from "./act.ts"
 import {
   DRAFTS_OFF,
   draftKey,
@@ -35,8 +35,10 @@ import {
   type DraftRecord,
 } from "./drafts.ts"
 import { Project, type ProjectEvents } from "./project.ts"
+import { RuntimeQueue } from "./queue.ts"
 import { BootError, Session } from "./session.ts"
 import { createStore, type PlayState, type StepState } from "./store.ts"
+import { EditorStates } from "./views/editor.ts"
 
 export interface WorkbenchOptions {
   version: string
@@ -118,6 +120,12 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
   const output = new Output(find("[data-output]"))
   const view = createEditor(editor)
   const write = (text: string) => output.write(text)
+  const act = createAct({ toast: (toast) => toaster.manager.add(toast), write })
+  const report = (error: unknown) => {
+    const line = `[play] ${describeError(error)}`
+    write(`${line}\n`)
+    console.error(line, error)
+  }
 
   const store = createStore()
   let session: Session | undefined
@@ -126,8 +134,6 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
   let detach: (() => void) | undefined
   let unwatch: (() => void) | undefined
   let framework = frameworks[0] ?? "html"
-  const states = new Map<string, EditorState>()
-  let restored: Record<string, string> = {}
   let shown: string | undefined
   let quiet = false
   const tabParts = new Map<string, TabPart>()
@@ -194,7 +200,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
 
   const editorEvents = {
     save: () => {
-      if (shown !== undefined) void save(shown)
+      if (shown !== undefined) save(shown)
     },
     change: () => {
       if (quiet || shown === undefined) return
@@ -203,18 +209,9 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
     },
   }
 
-  const stateOf = (path: string): EditorState => {
-    let state = states.get(path)
-    if (!state) {
-      state = editorState(path, restored[path] ?? project?.files.get(path) ?? "", editorEvents)
-      delete restored[path]
-      states.set(path, state)
-    }
-    return state
-  }
+  const editors = new EditorStates((path, text) => editorState(path, text, editorEvents))
 
-  const textOf = (path: string): string | undefined =>
-    path === shown ? view.state.doc.toString() : (states.get(path)?.doc.toString() ?? restored[path])
+  const textOf = (path: string): string | undefined => (path === shown ? view.state.doc.toString() : editors.text(path))
 
   const projectEvents: ProjectEvents = {
     reload(path, text) {
@@ -227,19 +224,10 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
         }
         return
       }
-      const state = states.get(path)
-      if (state) states.set(path, state.update({ changes: { from: 0, to: state.doc.length, insert: text } }).state)
+      editors.reload(path, text)
     },
     moved(from, to) {
-      const state = states.get(from)
-      if (state) {
-        states.delete(from)
-        states.set(to, state)
-      }
-      if (from in restored) {
-        restored[to] = restored[from]!
-        delete restored[from]
-      }
+      editors.moved(from, to)
       const part = tabParts.get(from)
       if (part) {
         tabParts.delete(from)
@@ -252,13 +240,16 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
 
   const showEditor = ({ tabs, active }: PlayState) => {
     const open = new Set(tabs.map((tab) => tab.path))
-    for (const path of [...states.keys()]) if (!open.has(path)) states.delete(path)
-    for (const path of Object.keys(restored)) if (!open.has(path)) delete restored[path]
+    editors.only(open)
     if (shown !== undefined && !open.has(shown)) shown = undefined
     if (active === shown) return
-    if (shown !== undefined) states.set(shown, view.state)
+    if (shown !== undefined) editors.set(shown, view.state)
     shown = active
-    view.setState(active === undefined ? editorState("", "", { save() {}, change() {} }) : stateOf(active))
+    view.setState(
+      active === undefined
+        ? editorState("", "", { save() {}, change() {} })
+        : editors.get(active, () => project?.files.get(active) ?? ""),
+    )
   }
 
   const renderTabs = ({ tabs, active }: PlayState) => {
@@ -314,49 +305,59 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
     openLink.hidden = false
   }
 
-  const openFile = (path: string) => {
-    if (!project || project.open(path)) return
-    if (project.binary.has(path)) note(`${path} is not UTF-8 text, so the editor does not open it.`)
-    tree.value = store.get().active ?? null
-  }
+  const openFile = (path: string) =>
+    act("open", path, async () => {
+      if (!project || project.open(path)) return
+      if (project.binary.has(path)) note(`${path} is not UTF-8 text, so the editor does not open it.`)
+      tree.value = store.get().active ?? null
+    })
 
-  const save = async (path: string) => {
-    const text = textOf(path)
-    if (!project || text === undefined) return
-    const saved = await project.save(path, text, () =>
-      ask({
-        title: `${path} changed in the project`,
-        description: "Saving replaces it with your text.",
-        action: "Save",
-      }),
-    )
-    if (!saved) return
-    if (textOf(path) !== text) project.edited(path)
-    if (path === "package.json" && saved.before !== undefined && dependenciesChanged(saved.before, text))
-      await reinstall()
-  }
+  const save = (path: string) =>
+    act("save", path, async () => {
+      const text = textOf(path)
+      if (!project || text === undefined) return
+      const saved = await project.save(path, text, () =>
+        ask({
+          title: `${path} changed in the project`,
+          description: "Saving replaces it with your text.",
+          action: "Save",
+        }),
+      )
+      if (!saved) return
+      if (textOf(path) !== text) project.edited(path)
+      if (path === "package.json" && saved.before !== undefined && dependenciesChanged(saved.before, text))
+        await reinstall()
+    })
 
-  const reinstall = async () => {
-    try {
-      await session!.stopDev()
-      await step("deps", () => session!.install(write))
-      await runDev()
-    } catch (error) {
-      if (!(error instanceof Stopped)) throw error
-    }
-  }
-
-  const runDev = async () => {
-    let ready: Promise<string> | undefined
-    await step("dev", async () => {
-      ready = (await session!.startDev(write)).ready
+  const startDev = () =>
+    step("dev", async () => {
+      const { ready } = await session!.startDev(write)
       await ready
     })
-    await step("ready", async () => {
+
+  const queue = new RuntimeQueue(async () => {
+    await session!.stopDev()
+    await step("deps", () => session!.install(write))
+    await startDev()
+  })
+
+  let loading: Promise<void> | undefined
+  const loadPreview = () =>
+    (loading ??= step("ready", async () => {
       const loaded = new Promise<void>((resolve) => frame.addEventListener("load", () => resolve(), { once: true }))
       showPreview(pathInput.value || "/")
       await loaded
-    })
+    }).finally(() => {
+      loading = undefined
+    }))
+
+  const reinstall = async () => {
+    try {
+      await queue.reinstall()
+      await loadPreview()
+    } catch (error) {
+      if (!(error instanceof Stopped)) throw error
+    }
   }
 
   const treeItem = (entry: Entry, depth: number): HTMLElement => {
@@ -390,8 +391,8 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       "flex items-center opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 [:focus-visible>*>&]:opacity-100",
     )
     actions.append(
-      iconButton("Rename", `Rename ${entry.path}`, icons.rename(), () => void renameEntry(entry.path)),
-      iconButton("Delete", `Delete ${entry.path}`, icons.remove(), () => void removeEntry(entry.path, entry.folder)),
+      iconButton("Rename", `Rename ${entry.path}`, icons.rename(), () => renameEntry(entry.path)),
+      iconButton("Delete", `Delete ${entry.path}`, icons.remove(), () => removeEntry(entry.path, entry.folder)),
     )
     content.append(kind, name, actions)
     item.append(content)
@@ -454,31 +455,32 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
     const active = store.get().active
     const dir = active?.includes("/") ? active.slice(0, active.lastIndexOf("/") + 1) : ""
     const path = askPath("Path of the new file", dir)
-    if (path) await project?.create(path)
+    if (path) await act("create", path, async () => project?.create(path))
   }
 
   const newFolder = async () => {
     const path = askPath("Path of the new folder", "")
-    if (path) await project?.createFolder(path)
+    if (path) await act("createFolder", path, async () => project?.createFolder(path))
   }
 
   const renameEntry = async (path: string) => {
     const next = askPath(`Rename ${path} to`, path)
-    if (next && next !== path) await project?.rename(path, next)
+    if (next && next !== path) await act("rename", path, async () => project?.rename(path, next))
   }
 
-  const removeEntry = async (path: string, folder: boolean) => {
-    if (!project) return
-    const sure = await ask({
-      title: `Delete ${path}?`,
-      description: folder
-        ? "The folder and everything in it are deleted from the project."
-        : "The file is deleted from the project.",
-      action: "Delete",
-      destructive: true,
+  const removeEntry = (path: string, folder: boolean) =>
+    act("delete", path, async () => {
+      if (!project) return
+      const sure = await ask({
+        title: `Delete ${path}?`,
+        description: folder
+          ? "The folder and everything in it are deleted from the project."
+          : "The file is deleted from the project.",
+        action: "Delete",
+        destructive: true,
+      })
+      if (sure) await project.remove(path)
     })
-    if (sure) await project.remove(path)
-  }
 
   const share = async () => {
     if (!project) return
@@ -542,7 +544,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       destructive: true,
     })
     if (!sure) return
-    await writer?.reset().catch(() => {})
+    await writer?.reset()
     location.reload()
   }
 
@@ -601,9 +603,9 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       const start = startProject(base, link, draft)
       if (start.skipped.length)
         note(`Not in the ${framework} base project, so not deleted: ${start.skipped.join(", ")}`)
-      await session!.mount(start.files)
-      restored = { ...start.unsaved }
-      project = new Project(session!, store, base, start.files, projectEvents, start.pinned)
+      await queue.run(() => session!.mount(start.files))
+      editors.keep(start.unsaved)
+      project = new Project(session!, queue, store, base, start.files, projectEvents, start.pinned)
       pathInput.value = start.preview ?? "/"
       store.set({ preview: { ...store.get().preview, path: pathInput.value } })
       project.restore(start.open, start.active, Object.keys(start.unsaved))
@@ -613,7 +615,9 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       renderTree()
       writer?.schedule()
     })
-    unwatch = session!.watch((paths) => void project!.applyChanges(paths))
+    unwatch = session!.watch((paths) => project!.applyChanges(paths).catch(report))
+    for (const part of [tree, tabStrip]) part.inert = false
+    enable("[data-new-file], [data-new-folder]")
 
     await step("deps", async () => {
       const manifest = await fetch("/deps/index.json")
@@ -622,18 +626,23 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       const asset = entries.find((entry) => entry.asset === `${framework}.bin`)?.asset ?? `${framework}.bin`
       const snapshot = await fetch(new URL(asset, manifest.url), { method: "HEAD" })
       if (!snapshot.ok) throw new BootError(bootError.download(framework, snapshot.status))
-      await session!.deps(write)
+      await queue.run(() => session!.deps(write))
     })
     const depsStep = find('[data-step="deps"]')
     depsStep.dataset.transformCache = String((await session!.transformCache()).entries)
     Object.assign(depsStep, { transformCache: () => session?.transformCache() })
 
     detach = session!.vivari.attachPreview(frame)
-    for (const button of root.querySelectorAll<HTMLButtonElement>("[data-share], [data-new-file], [data-new-folder]")) {
+    enable("[data-share]")
+    await queue.run(startDev)
+    await loadPreview()
+  }
+
+  const enable = (selector: string) => {
+    for (const button of root.querySelectorAll<HTMLButtonElement>(selector)) {
       ;(button.parentElement as Toggled).disabled = false
       button.disabled = false
     }
-    await runDev()
   }
 
   let last = store.get()
@@ -662,7 +671,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       "valuechange",
       (event) => {
         const next = valueOf(event)
-        if (typeof next === "string") void switchFramework(next)
+        if (typeof next === "string") switchFramework(next).catch(report)
       },
     ],
     [
@@ -691,10 +700,10 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       },
     ],
     [narrow, "change", turn],
-    [shareButton, "click", () => void share()],
-    [find("[data-reset]"), "click", () => void reset()],
-    [find("[data-new-file]"), "click", () => void newFile()],
-    [find("[data-new-folder]"), "click", () => void newFolder()],
+    [shareButton, "click", () => act("share", undefined, share)],
+    [find("[data-reset]"), "click", () => act("reset", undefined, reset)],
+    [find("[data-new-file]"), "click", () => newFile()],
+    [find("[data-new-folder]"), "click", () => newFolder()],
     [
       find("[data-address]"),
       "submit",
@@ -703,7 +712,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
         showPreview(pathInput.value || "/")
       },
     ],
-    [window, "pagehide", () => void writer?.flush()],
+    [window, "pagehide", () => writer?.flush()],
   ]
   for (const [target, type, listener] of listeners) target.addEventListener(type, listener)
 
@@ -713,7 +722,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
   })
 
   return () => {
-    void writer?.flush()
+    writer?.flush()
     for (const [target, type, listener] of listeners) target.removeEventListener(type, listener)
     stopStore()
     unwatch?.()
