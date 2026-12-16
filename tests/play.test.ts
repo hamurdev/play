@@ -257,6 +257,76 @@ async function parts(tab: Tab, base: Record<string, string>): Promise<void> {
   )
 }
 
+const ROWS = '[...document.querySelectorAll("hamur-tree-item[data-path]")].map((item) => item.dataset.path)'
+const FIELD_OPEN = 'document.activeElement?.matches("hamur-tree [data-field-input]") === true'
+const FIELD_ERROR = 'document.querySelector("hamur-tree [data-field-error]")?.textContent ?? ""'
+
+/** Every row and tab draws its icon, and New file and Rename are a field in the tree that refuses a taken name and closes on Escape. */
+async function inline(tab: Tab): Promise<void> {
+  expect(
+    await tab.evaluate<string[]>(
+      '[...document.querySelectorAll("hamur-tree-item[data-path]")].filter((item) => !item.querySelector(":scope > hamur-tree-item-content svg")).map((item) => item.dataset.path)',
+    ),
+  ).toEqual([])
+  expect(
+    await tab.evaluate<string[]>(
+      '[...document.querySelectorAll("[data-tab]")].filter((box) => !box.querySelector("svg")).map((box) => box.dataset.path)',
+    ),
+  ).toEqual([])
+
+  await tab.click('hamur-tree-item[data-path="package.json"] > hamur-tree-item-content')
+  await until("a press on package.json did not open its tab", async () =>
+    (await tab.evaluate<string>(activeTab)) === "package.json" ? true : undefined,
+  )
+  await tab.click("[data-new-file]")
+  await until("New file showed no field in the tree", () => tab.evaluate<boolean>(FIELD_OPEN))
+  await tab.insertText("notes.md")
+  await tab.press("Enter")
+  await until("the new file got no row and no tab", async () =>
+    (await tab.evaluate<string[]>(ROWS)).includes("notes.md") && (await tab.evaluate<string>(activeTab)) === "notes.md"
+      ? true
+      : undefined,
+  )
+
+  await tab.click('hamur-tree-item[data-path="notes.md"] [data-row-action="rename"]')
+  await until("Rename showed no field in the row", () => tab.evaluate<boolean>(FIELD_OPEN))
+  expect(await tab.evaluate<string>("document.activeElement.value")).toBe("notes.md")
+  await tab.chord("a", ["Control"])
+  await tab.insertText("renamed.md")
+  await tab.press("Enter")
+  await until("the inline rename did not rename the file and its tab", async () => {
+    const rows = await tab.evaluate<string[]>(ROWS)
+    return rows.includes("renamed.md") &&
+      !rows.includes("notes.md") &&
+      (await tab.evaluate<string>(activeTab)) === "renamed.md"
+      ? true
+      : undefined
+  })
+  expect(await tab.evaluate<number>(tabCount)).toBe(3)
+
+  await tab.click('hamur-tree-item[data-path="renamed.md"] [data-row-action="rename"]')
+  await until("Rename showed no field in the row", () => tab.evaluate<boolean>(FIELD_OPEN))
+  await tab.chord("a", ["Control"])
+  await tab.insertText("package.json")
+  await tab.press("Enter")
+  await until("a taken name did not show its refusal", async () =>
+    (await tab.evaluate<string>(FIELD_ERROR)) === "package.json already exists." ? true : undefined,
+  )
+  expect(await tab.evaluate<boolean>(FIELD_OPEN)).toBe(true)
+  await tab.press("Escape")
+  await until("Escape did not close the field", async () =>
+    (await tab.evaluate<boolean>('document.querySelector("hamur-tree [data-field]") === null')) ? true : undefined,
+  )
+  const rows = await tab.evaluate<string[]>(ROWS)
+  expect(rows).toContain("renamed.md")
+  expect(await tab.evaluate<boolean>('document.querySelector("hamur-tree [data-editing]") === null')).toBe(true)
+
+  for (const path of ["renamed.md", "package.json"]) await tab.click(`[aria-label="Close ${path}"]`)
+  await until("closing the two tabs did not leave the page's tab", async () =>
+    (await tab.evaluate<number>(tabCount)) === 1 && (await tab.evaluate<string>(activeTab)) === PAGE ? true : undefined,
+  )
+}
+
 const FILES_DONE = 'document.querySelector(\'[data-step="files"]\')?.dataset.state === "done"'
 const UNSAVED = "// typed and not saved"
 
@@ -379,6 +449,7 @@ async function playground(
   expect(output).not.toContain("HAMUR_E")
 
   await parts(tab, base)
+  await inline(tab)
 
   await tab.click("[data-share]")
   const link = await until(
@@ -434,6 +505,9 @@ for (const scheme of ["light", "dark"] as const)
       } finally {
         await printBoot(tab, `${scheme}, last visit`).catch((failure: unknown) =>
           console.error(`The boot steps could not be read: ${message(failure)}`),
+        )
+        await until("the preview was not ready for the screenshot", () => tab.evaluate<boolean>(READY), 60_000).catch(
+          (failure: unknown) => console.error(message(failure)),
         )
         await tab
           .screenshot()

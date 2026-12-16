@@ -16,6 +16,25 @@ const decoder = new TextDecoder("utf-8", { fatal: true })
 const within = (path: string, dir: string) => path === dir || path.startsWith(`${dir}/`)
 
 /**
+ * The path a name typed in the tree's field gives in the folder `dir` (`""` for the top): undefined for no name or for
+ * `current` (a rename to the same name), else the path or the refusal to show under the field.
+ */
+export function fieldPath(
+  dir: string,
+  name: string,
+  exists: (path: string) => boolean,
+  current?: string,
+): { path: string } | { error: string } | undefined {
+  const typed = name.trim().replace(/^\/+/, "")
+  if (!typed) return undefined
+  const path = dir ? `${dir}/${typed}` : typed
+  if (path === current) return undefined
+  if (!isProjectPath(path)) return { error: `"${path}" is not a path inside the project.` }
+  if (exists(path)) return { error: `${path} already exists.` }
+  return { path }
+}
+
+/**
  * The project model: the text of every file in memory, its diff from the base project, the runtime's changes read by
  * path, the file commands and the tabs open on them. Every runtime call goes through the queue, and a command changes the
  * model only after the runtime did it.

@@ -1,5 +1,4 @@
 import { createAlertDialogHandle } from "@hamur/ui-web/alert-dialog"
-import { BUTTON_DESTRUCTIVE, BUTTON_PRIMARY } from "./ui.ts"
 
 export interface Question {
   title: string
@@ -10,23 +9,29 @@ export interface Question {
 
 type OpenChange = CustomEvent<{ value: boolean; details: { reason: string; event?: Event } }>
 
-/** Asks with the page's one `hamur-alert-dialog`, opened by its handle: true for the action, false for Cancel or Escape. */
-export function createAsk(dialog: HTMLElement & { handle?: unknown }): (question: Question) => Promise<boolean> {
-  const handle = createAlertDialogHandle()
-  dialog.handle = handle
-  // The portal is `keep-mounted`, so the parts are in the document, moved to the body, while the dialog is closed.
-  const part = <T extends Element>(selector: string) => {
-    const found = dialog.ownerDocument.querySelector<T>(selector)
+/**
+ * Asks with the island's one `hamur-alert-dialog`, opened by its handle: true for the action, false for Cancel or Escape.
+ * Its portal is `keep-mounted` in the island's `[data-ask-layer]`, so its parts are found in the island while it is closed.
+ */
+export function createAsk(island: Element): (question: Question) => Promise<boolean> {
+  const part = <T extends Element = HTMLElement>(selector: string) => {
+    const found = island.querySelector<T>(selector)
     if (!found) throw new Error(`The confirm dialog has no ${selector}.`)
     return found
   }
+  const dialog = part<HTMLElement & { handle?: unknown }>("[data-ask]")
+  const title = part("[data-ask-title]")
+  const description = part("[data-ask-description]")
+  const button = part<HTMLButtonElement>("[data-ask-action]")
+  const handle = createAlertDialogHandle()
+  dialog.handle = handle
 
-  return ({ title, description, action, destructive = false }) => {
-    const button = part<HTMLButtonElement>("[data-ask-action]")
-    part("hamur-alert-dialog-title").textContent = title
-    part("hamur-alert-dialog-description").textContent = description
-    button.textContent = action
-    button.className = destructive ? BUTTON_DESTRUCTIVE : BUTTON_PRIMARY
+  return (question) => {
+    title.textContent = question.title
+    description.textContent = question.description
+    button.textContent = question.action
+    if (question.destructive) button.dataset.variant = "destructive"
+    else delete button.dataset.variant
     return new Promise<boolean>((resolve) => {
       let chosen = false
       const choose = () => {

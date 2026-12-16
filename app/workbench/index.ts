@@ -5,17 +5,11 @@ import "@hamur/ui-web/select"
 import "@hamur/ui-web/splitter"
 import "@hamur/ui-web/tabs"
 import "@hamur/ui-web/toast"
-import "@hamur/ui-web/tooltip"
 import "@hamur/ui-web/tree"
 import { BootError, bootError, KEEP_CHANGES, otherVersion } from "../../shared/boot.ts"
-import { decodeLink, encodeLink, isProjectPath, LinkError, type LinkInput } from "../../shared/link.ts"
+import { decodeLink, encodeLink, LinkError, type LinkInput } from "../../shared/link.ts"
 import { hasPreviewOrigin, previewDomain } from "../../shared/preview.ts"
 import { dependenciesChanged, leftOutLine, LONG_LINK, longLinkLine } from "../../shared/project.ts"
-import { createAsk } from "../utils/ask.ts"
-import { createEditor, editorState } from "../utils/editor.ts"
-import { icons } from "../utils/icons.ts"
-import { Output } from "../utils/output.ts"
-import { ICON_BUTTON } from "../utils/ui.ts"
 import { createAct, describeError } from "./act.ts"
 import { Boot, Stopped } from "./boot.ts"
 import {
@@ -32,7 +26,13 @@ import { Project, type ProjectEvents } from "./project.ts"
 import { RuntimeQueue } from "./queue.ts"
 import { Session } from "./session.ts"
 import { createStore, type PlayState } from "./store.ts"
-import { EditorStates } from "./views/editor.ts"
+import { createAsk } from "./views/dialog.ts"
+import { createEditor, editorState, EditorStates } from "./views/editor.ts"
+import { Output } from "./views/output.ts"
+import { PreviewView } from "./views/preview.ts"
+import { createSteps } from "./views/steps.ts"
+import { TabsView } from "./views/tabs.ts"
+import { TreeView } from "./views/tree.ts"
 
 export interface WorkbenchOptions {
   version: string
@@ -40,58 +40,11 @@ export interface WorkbenchOptions {
 }
 
 type Valued = HTMLElement & { value: unknown }
-type Tree = Valued & { expanded: unknown[] }
-type TabPart = { box: HTMLElement; tab: Valued; label: HTMLButtonElement }
-type TreeItem = Valued & { selectable?: boolean; expandable?: boolean }
-type Splitter = HTMLElement & { orientation: "horizontal" | "vertical" }
 type Toaster = HTMLElement & { manager: { add(toast: { title: string; description?: string }): unknown } }
 type Toggled = HTMLElement & { disabled: boolean }
-type Positioner = HTMLElement & { sideOffset: number }
-
-interface Entry {
-  path: string
-  folder: boolean
-  children: Entry[]
-}
+type Splitter = HTMLElement & { orientation: "horizontal" | "vertical" }
 
 const valueOf = (event: Event) => (event as CustomEvent<{ value: unknown }>).detail.value
-
-const element = (tag: string, className = ""): HTMLElement => {
-  const created = document.createElement(tag)
-  if (className) created.className = className
-  return created
-}
-
-/** A press inside a tree row that the row must not also take as its own (a selection, a toggle). */
-const keepFromTree = (event: Event) => (event as Event & { preventBaseUIHandler?(): void }).preventBaseUIHandler?.()
-
-function iconButton(label: string, name: string, icon: string, run: () => void): HTMLElement {
-  const tooltip = element("hamur-tooltip", "contents")
-  const trigger = element("hamur-tooltip-trigger")
-  const button = document.createElement("button")
-  button.type = "button"
-  button.className = ICON_BUTTON
-  button.setAttribute("aria-label", name)
-  button.innerHTML = icon
-  button.addEventListener("click", (event) => {
-    keepFromTree(event)
-    run()
-  })
-  button.addEventListener("keydown", keepFromTree)
-  trigger.append(button)
-  const portal = element("hamur-tooltip-portal")
-  const positioner = element("hamur-tooltip-positioner", "z-50") as Positioner
-  positioner.sideOffset = 6
-  const popup = element(
-    "hamur-tooltip-popup",
-    "block rounded-md bg-foreground px-2 py-1 text-xs text-background shadow-md transition-opacity duration-100 data-ending-style:opacity-0 data-starting-style:opacity-0",
-  )
-  popup.textContent = label
-  positioner.append(popup)
-  portal.append(positioner)
-  tooltip.append(trigger, portal)
-  return tooltip
-}
 
 /**
  * The playground in `root`: boots the runtime, mounts the project, runs hamur dev and wires the editor, preview and Share.
@@ -100,21 +53,13 @@ function iconButton(label: string, name: string, icon: string, run: () => void):
 export function startWorkbench(root: Element, { version, framework }: WorkbenchOptions): () => Promise<void> {
   const controller = new AbortController()
   const { signal } = controller
+  const island = root as HTMLElement
   const find = <T extends Element = HTMLElement>(selector: string) => root.querySelector<T>(selector)!
   const select = find<Valued>("[data-framework]")
-  const tree = find<Tree>("[data-files]")
-  const tabStrip = find<Valued>("[data-tabs]")
-  const tabList = tabStrip.querySelector("hamur-tabs-list")!
   const editor = find("[data-editor]")
   const toaster = find<Toaster>("[data-toasts]")
-  const ask = createAsk(find<HTMLElement & { handle?: unknown }>("[data-ask]"))
-  const frame = find<HTMLIFrameElement>("iframe[data-preview]")
-  const pathInput = find<HTMLInputElement>("[data-preview-path]")
-  const openLink = find<HTMLAnchorElement>("[data-open]")
+  const ask = createAsk(root)
   const shareButton = find<HTMLButtonElement>("[data-share]")
-  const errorLine = find("[data-status-error]")
-  const retryButton = find<HTMLButtonElement>("[data-retry]")
-  const restartButton = find<HTMLButtonElement>("[data-restart]")
   const notes = find("[data-status-notes]")
   const output = new Output(find("[data-output]"))
   const view = createEditor(editor)
@@ -138,35 +83,43 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
   let unwatch: (() => void) | undefined
   let shown: string | undefined
   let quiet = false
-  const tabParts = new Map<string, TabPart>()
-  let tabIds = 0
-  const folders = new Set<string>()
-  let listed: string | undefined
+
+  const renderSteps = createSteps(island)
+  const preview = new PreviewView(island, store, (path) => session?.previewUrl(path), signal)
+  const tree = new TreeView(
+    island,
+    find("[data-files]"),
+    store,
+    {
+      open: (path) => void openFile(path),
+      create: (path, folder) =>
+        void (folder
+          ? act("createFolder", path, async () => project?.createFolder(path))
+          : act("create", path, async () => project?.create(path))),
+      rename: (from, to) => void act("rename", from, async () => project?.rename(from, to)),
+      remove: (path, folder) => void removeEntry(path, folder),
+      exists: (path) => project?.exists(path) ?? false,
+    },
+    signal,
+  )
+  const tabs = new TabsView(
+    island,
+    find<Valued>("[data-tabs]"),
+    editor,
+    {
+      activate: (path) => {
+        if (path !== store.get().active) project?.activate(path)
+      },
+      close: (path) => project?.close(path),
+    },
+    signal,
+  )
 
   const note = (text: string) => {
     const item = document.createElement("li")
     item.textContent = text
     notes.append(item)
     notes.hidden = false
-  }
-
-  const renderSteps = ({ boot: steps, error, dev }: PlayState) => {
-    for (const { step: name, state, ms } of steps) {
-      const item = find(`[data-step="${name}"]`)
-      if (state === "waiting") item.removeAttribute("data-state")
-      else item.dataset.state = state
-      if (ms === undefined) {
-        item.removeAttribute("data-ms")
-        item.removeAttribute("title")
-      } else {
-        item.dataset.ms = String(ms)
-        item.title = `${ms} ms`
-      }
-    }
-    errorLine.textContent = error ?? ""
-    errorLine.hidden = error === undefined
-    retryButton.hidden = dev.kind !== "ready" || steps.find((item) => item.step === "ready")?.state !== "failed"
-    restartButton.hidden = dev.kind !== "exited"
   }
 
   const editorEvents = {
@@ -199,12 +152,7 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
     },
     moved(from, to) {
       editors.moved(from, to)
-      const part = tabParts.get(from)
-      if (part) {
-        tabParts.delete(from)
-        tabParts.set(to, part)
-        part.tab.value = to
-      }
+      tabs.moved(from, to)
       if (shown === from) shown = to
     },
   }
@@ -223,64 +171,11 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
     )
   }
 
-  const renderTabs = ({ tabs, active }: PlayState) => {
-    const open = new Set(tabs.map((tab) => tab.path))
-    for (const [path, part] of tabParts) {
-      if (open.has(path)) continue
-      part.box.remove()
-      tabParts.delete(path)
-    }
-    for (const { path, unsaved, changedInProject } of tabs) {
-      let part = tabParts.get(path)
-      if (!part) {
-        const box = element(
-          "div",
-          "flex h-full shrink-0 items-center gap-0.5 border-r pr-1.5 text-muted-foreground has-aria-selected:bg-background has-aria-selected:text-foreground has-aria-selected:shadow-[inset_0_-2px_0_var(--primary)]",
-        )
-        const tab = element("hamur-tabs-tab") as Valued
-        tab.value = path
-        const label = document.createElement("button")
-        label.type = "button"
-        label.id = `play-tab-${++tabIds}`
-        label.className =
-          "h-full cursor-pointer pl-3 font-mono text-xs whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
-        tab.append(label)
-        const created: TabPart = { box, tab, label }
-        box.append(
-          tab,
-          iconButton("Close", `Close ${path}`, icons.close(), () => {
-            const current = [...tabParts].find(([, value]) => value === created)?.[0]
-            if (current !== undefined) project?.close(current)
-          }),
-        )
-        tabList.append(box)
-        tabParts.set(path, (part = created))
-      }
-      const name = path.slice(path.lastIndexOf("/") + 1)
-      part.label.textContent = `${name}${changedInProject ? " !" : unsaved ? " •" : ""}`
-      part.label.title = changedInProject ? `${path} changed in the project` : path
-    }
-    tabStrip.value = active ?? null
-    const label = active ? tabParts.get(active)?.label.id : undefined
-    if (label) editor.setAttribute("aria-labelledby", label)
-    else editor.removeAttribute("aria-labelledby")
-  }
-
-  const showPreview = (path: string) => {
-    if (!session) return
-    const target = path.startsWith("/") ? path : `/${path}`
-    pathInput.value = target
-    store.set({ preview: { ...store.get().preview, path: target } })
-    frame.src = session.previewUrl(target)
-    openLink.href = frame.src
-    openLink.hidden = false
-  }
-
   const openFile = (path: string) =>
     act("open", path, async () => {
       if (!project || project.open(path)) return
       if (project.binary.has(path)) note(`${path} is not UTF-8 text, so the editor does not open it.`)
-      tree.value = store.get().active ?? null
+      tree.select(store.get().active)
     })
 
   const save = (path: string) =>
@@ -306,7 +201,7 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
     await boot.startDev()
   })
 
-  const loadPreview = () => boot.load(frame, () => showPreview(pathInput.value || "/"))
+  const loadPreview = () => boot.load(preview.frame, () => preview.show(preview.path))
 
   const reinstall = () => queue.reinstall().then(loadPreview).catch(unlessStopped)
 
@@ -318,114 +213,6 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
       })
       .then(loadPreview)
       .catch(unlessStopped)
-
-  const treeItem = (entry: Entry, depth: number): HTMLElement => {
-    const item = element("hamur-tree-item", "block") as TreeItem
-    item.value = entry.path
-    item.dataset.path = entry.path
-    if (entry.folder) {
-      item.dataset.folder = ""
-      item.selectable = false
-      item.expandable = true
-    }
-    const content = element(
-      "hamur-tree-item-content",
-      "group/row flex h-7 cursor-pointer items-center gap-1.5 rounded-md pr-1 outline-none select-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [:focus-visible>&]:ring-2 [:focus-visible>&]:ring-ring/50 [[aria-selected=true]>&]:bg-sidebar-accent [[aria-selected=true]>&]:font-medium [[aria-selected=true]>&]:text-sidebar-accent-foreground",
-    )
-    content.style.paddingInlineStart = `${depth * 12 + 6}px`
-    if (entry.folder) {
-      const toggle = element(
-        "hamur-tree-item-toggle",
-        "flex size-4 items-center justify-center text-muted-foreground transition-transform duration-150 data-expanded:rotate-90",
-      )
-      toggle.innerHTML = icons.chevron("size-3.5")
-      content.append(toggle)
-    } else content.append(element("span", "size-4 shrink-0"))
-    const kind = element("span", "text-muted-foreground")
-    kind.innerHTML = entry.folder ? icons.folder("size-4") : icons.file("size-4")
-    const name = element("hamur-tree-item-text", "min-w-0 flex-1 truncate")
-    name.textContent = entry.path.slice(entry.path.lastIndexOf("/") + 1)
-    const actions = element(
-      "span",
-      "flex items-center opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 [:focus-visible>*>&]:opacity-100",
-    )
-    actions.append(
-      iconButton("Rename", `Rename ${entry.path}`, icons.rename(), () => renameEntry(entry.path)),
-      iconButton("Delete", `Delete ${entry.path}`, icons.remove(), () => removeEntry(entry.path, entry.folder)),
-    )
-    content.append(kind, name, actions)
-    item.append(content)
-    if (entry.folder) {
-      const group = element("hamur-tree-group", "block")
-      group.append(...entry.children.map((child) => treeItem(child, depth + 1)))
-      item.append(group)
-    }
-    return item
-  }
-
-  const renderTree = () => {
-    if (!project) return
-    const paths = project.paths()
-    const key = paths.join("\n")
-    if (key === listed) return
-    listed = key
-    const expanded = new Set(store.get().expanded)
-    const top: Entry[] = []
-    const byPath = new Map<string, Entry>()
-    for (const path of paths) {
-      const folder = path.endsWith("/")
-      const entry: Entry = { path: folder ? path.slice(0, -1) : path, folder, children: [] }
-      if (folder) {
-        byPath.set(entry.path, entry)
-        if (!folders.has(entry.path)) expanded.add(entry.path)
-      }
-      const slash = entry.path.lastIndexOf("/")
-      ;(byPath.get(entry.path.slice(0, Math.max(slash, 0)))?.children ?? top).push(entry)
-    }
-    folders.clear()
-    for (const path of byPath.keys()) folders.add(path)
-    for (const path of expanded) if (!folders.has(path)) expanded.delete(path)
-    const order = (entries: Entry[]): Entry[] => {
-      entries.sort((a, b) => (a.folder === b.folder ? a.path.localeCompare(b.path) : a.folder ? -1 : 1))
-      for (const entry of entries) order(entry.children)
-      return entries
-    }
-    store.set({ expanded })
-    tree.expanded = [...expanded]
-    tree.replaceChildren(...order(top).map((entry) => treeItem(entry, 0)))
-    tree.value = store.get().active ?? null
-  }
-
-  const askPath = (question: string, value: string): string | undefined => {
-    const answer = prompt(question, value)?.trim().replace(/^\/+/, "")
-    if (!answer) return undefined
-    if (!isProjectPath(answer)) {
-      note(`"${answer}" is not a path inside the project.`)
-      return undefined
-    }
-    if (project?.exists(answer)) {
-      note(`${answer} already exists.`)
-      return undefined
-    }
-    return answer
-  }
-
-  const newFile = async () => {
-    const active = store.get().active
-    const dir = active?.includes("/") ? active.slice(0, active.lastIndexOf("/") + 1) : ""
-    const path = askPath("Path of the new file", dir)
-    if (path) await act("create", path, async () => project?.create(path))
-  }
-
-  const newFolder = async () => {
-    const path = askPath("Path of the new folder", "")
-    if (path) await act("createFolder", path, async () => project?.createFolder(path))
-  }
-
-  const renameEntry = async (path: string) => {
-    const next = askPath(`Rename ${path} to`, path)
-    if (next && next !== path) await act("rename", path, async () => project?.rename(path, next))
-  }
 
   const removeEntry = (path: string, folder: boolean) =>
     act("delete", path, async () => {
@@ -444,7 +231,7 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
   const share = async () => {
     if (!project) return
     const { files, leftOut } = project.diff()
-    const { tabs, preview } = store.get()
+    const state = store.get()
     const result = find("[data-share-result]")
     const lines = find("[data-share-notes]")
     lines.replaceChildren()
@@ -456,7 +243,7 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
     let href: string
     try {
       href = await encodeLink(
-        { framework, version, files, open: tabs.map((tab) => tab.path), preview: preview.path || "/" },
+        { framework, version, files, open: state.tabs.map((tab) => tab.path), preview: state.preview.path || "/" },
         location.origin,
       )
     } catch (error) {
@@ -564,17 +351,16 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
       signal.throwIfAborted()
       editors.keep(start.unsaved)
       project = new Project(session!, queue, store, base, start.files, projectEvents, start.pinned)
-      pathInput.value = start.preview ?? "/"
-      store.set({ preview: { ...store.get().preview, path: pathInput.value } })
+      preview.path = start.preview ?? "/"
       project.restore(start.open, start.active, Object.keys(start.unsaved))
     })
-    renderTree()
+    tree.update(project!.paths())
     project!.subscribe(() => {
-      renderTree()
+      tree.update(project!.paths())
       writer?.schedule()
     })
     unwatch = session!.watch((paths) => project!.applyChanges(paths).catch(report))
-    for (const part of [tree, tabStrip]) part.inert = false
+    for (const part of root.querySelectorAll<HTMLElement>("[data-files], [data-tabs]")) part.inert = false
     enable("[data-new-file], [data-new-folder]")
 
     await boot.step("deps", async () => {
@@ -591,7 +377,7 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
     signal.throwIfAborted()
     Object.assign(depsStep, { transformCache: () => session?.transformCache() })
 
-    detach = session!.vivari.attachPreview(frame)
+    detach = session!.vivari.attachPreview(preview.frame)
     enable("[data-share]")
     await queue.run(() => boot.startDev())
     await loadPreview()
@@ -608,9 +394,9 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
   const stopStore = store.subscribe((state) => {
     if (state.boot !== last.boot || state.error !== last.error || state.dev !== last.dev) renderSteps(state)
     if (state.tabs !== last.tabs || state.active !== last.active) {
-      renderTabs(state)
+      tabs.render(state)
       showEditor(state)
-      if (state.active !== last.active) tree.value = state.active ?? null
+      if (state.active !== last.active) tree.select(state.active)
     }
     if (project && (state.tabs !== last.tabs || state.active !== last.active || state.preview !== last.preview))
       writer?.schedule()
@@ -633,53 +419,20 @@ export function startWorkbench(root: Element, { version, framework }: WorkbenchO
         if (typeof next === "string") switchFramework(next).catch(report)
       },
     ],
-    [
-      tree,
-      "valuechange",
-      (event) => {
-        const path = valueOf(event)
-        if (typeof path === "string" && path !== store.get().active) openFile(path)
-      },
-    ],
-    [
-      tree,
-      "expandedchange",
-      (event) => {
-        store.set({
-          expanded: new Set((valueOf(event) as unknown[]).filter((path): path is string => typeof path === "string")),
-        })
-      },
-    ],
-    [
-      tabStrip,
-      "valuechange",
-      (event) => {
-        const path = valueOf(event)
-        if (typeof path === "string" && path !== store.get().active) project?.activate(path)
-      },
-    ],
     [narrow, "change", turn],
     [
-      retryButton,
+      find("[data-retry]"),
       "click",
       () =>
         void loadPreview().catch((error: unknown) => {
           if (!(error instanceof Stopped)) report(error)
         }),
     ],
-    [restartButton, "click", () => act("restart", undefined, restart)],
+    [find("[data-restart]"), "click", () => act("restart", undefined, restart)],
     [shareButton, "click", () => act("share", undefined, share)],
     [find("[data-reset]"), "click", () => act("reset", undefined, reset)],
-    [find("[data-new-file]"), "click", () => newFile()],
-    [find("[data-new-folder]"), "click", () => newFolder()],
-    [
-      find("[data-address]"),
-      "submit",
-      (event) => {
-        event.preventDefault()
-        showPreview(pathInput.value || "/")
-      },
-    ],
+    [find("[data-new-file]"), "click", () => tree.create(false)],
+    [find("[data-new-folder]"), "click", () => tree.create(true)],
     [window, "pagehide", () => writer?.flush()],
   ]
   for (const [target, type, listener] of listeners) target.addEventListener(type, listener, { signal })
