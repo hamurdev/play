@@ -434,7 +434,7 @@ return { createModuleSystem, fnv1a64, transformCacheFile, transformCacheStats };
   createModuleSystem: (host: Record<string, unknown>) => ModuleSystem
   fnv1a64: (text: string) => string
   transformCacheFile: (filename: string, options: unknown, source: string) => string | null
-  transformCacheStats: { hits: number; misses: number; writes: number }
+  transformCacheStats: { hits: number; misses: number; writes: number; live: number }
 }
 
 /** One process's loader: a new module registry over `fs`. */
@@ -638,6 +638,28 @@ describe("the runtime's ESM rewrite", () => {
     const hits = transformCacheStats.hits
     expect(seen(dir)).toEqual([1, 1])
     expect(transformCacheStats.hits).toBeGreaterThan(hits)
+  })
+
+  test("a module compiled live is read from beside its cache entry in the next process", async () => {
+    const dir = await project(ASSIGNED)
+    seen(dir)
+    expect(
+      nodeFs.readdirSync(join(dir, "node_modules", ".cache", "vivari")).filter((name) => name.endsWith(".live.js")),
+    ).toHaveLength(1)
+    transforms.length = 0
+    expect(seen(dir)).toEqual([1, 1])
+    expect(transforms).toEqual([join(dir, "entry.js")])
+  })
+
+  test("an import of a const is not compiled live, whatever its module assigns to that name in an inner scope", async () => {
+    const dir = await project({
+      "node_modules/names/index.js":
+        'export const name = "a";\nexport function renamed(value) {\n  let name = value;\n  name += "!";\n  return name;\n}\n',
+      "entry.js": 'import { name, renamed } from "names";\nexport const seen = [name, renamed("b")];\n',
+    })
+    const live = transformCacheStats.live
+    expect(seen(dir)).toEqual(["a", "b!"])
+    expect(transformCacheStats.live).toBe(live)
   })
 
   test("a cache entry written before the links were recorded still reads the assigned binding", async () => {

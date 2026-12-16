@@ -145,7 +145,7 @@ const DRAFT_KEYS = `new Promise((resolve) => {
   }
 })`
 
-/** Prints the boot steps' times as the status bar shows them, then each runtime process's transform cache counters, a line each. */
+/** Prints the boot steps' times as the status bar shows them, then each runtime process's transform cache, resolution and live-binding counters, a line each. */
 async function printBoot(tab: Tab, label: string): Promise<void> {
   const steps = await tab.evaluate<[string, string | null][]>(
     '[...document.querySelectorAll("[data-step]")].map((step) => [step.dataset.step, step.dataset.ms ?? null])',
@@ -158,7 +158,7 @@ async function printBoot(tab: Tab, label: string): Promise<void> {
   console.log(`transform cache (${label}): ${cache.entries} entries, ${cache.processes.length} processes`)
   for (const run of cache.processes)
     console.log(
-      `transform cache (${label}): pid ${run.pid} ${run.argv}: ${run.hits} hits, ${run.misses} misses, ${run.writes} writes; hash ${run.hashMs} ms, read ${run.readMs} ms, write ${run.writeMs} ms, transform ${run.transformMs} ms`,
+      `transform cache (${label}): pid ${run.pid} ${run.argv}: ${run.hits} hits, ${run.misses} misses, ${run.writes} writes; hash ${run.hashMs} ms, read ${run.readMs} ms, write ${run.writeMs} ms, transform ${run.transformMs} ms; ${run.resolves} resolutions in ${run.resolveMs} ms; live bindings: the loader analysed ${run.linked} modules in ${run.linkMs} ms and compiled ${run.live} live in ${run.liveMs} ms, Bun.build analysed ${run.bundleLinked} in ${run.bundleLinkMs} ms and compiled ${run.bundleLive} live in ${run.bundleLiveMs} ms`,
     )
 }
 
