@@ -52,7 +52,8 @@ const TREE_FIELD = `<template data-template="tree-field"><div data-field class="
 const tab = (kind: FileKind) =>
   `<template data-template="tab" data-kind="${kind}"><div data-tab class="group/tab relative flex h-full max-w-56 shrink-0 items-center gap-1 border-r pr-1 pl-3 text-muted-foreground transition-colors hover:text-foreground has-aria-selected:bg-background has-aria-selected:text-foreground has-aria-selected:shadow-[inset_0_2px_0_var(--primary)]"><span class="flex">${icon(KIND_ICONS[kind], "size-3.5")}</span><hamur-tabs-tab class="contents"><button type="button" data-tab-label class="h-full min-w-0 cursor-pointer truncate text-[13px] outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"></button></hamur-tabs-tab><button type="button" data-tab-close class="${ICON_BUTTON} relative z-10 size-5">${icon("x", "size-3.5")}</button></div></template>`
 
-const APP_ITEM = `<template data-template="app-item"><hamur-select-item class="${MENU_ITEM}"><hamur-select-item-indicator class="flex size-4 items-center justify-center">${icon("check")}</hamur-select-item-indicator><hamur-select-item-text data-app-path class="font-mono text-xs"></hamur-select-item-text><span data-app-name class="ml-auto truncate pl-3 text-xs text-muted-foreground"></span></hamur-select-item></template>`
+const appItem = () =>
+  `<template data-template="app-item"><hamur-select-item class="${MENU_ITEM}"><hamur-select-item-indicator class="flex size-4 items-center justify-center">${icon("check")}</hamur-select-item-indicator><hamur-select-item-text data-app-path class="font-mono text-xs"></hamur-select-item-text><span data-app-name class="ml-auto truncate pl-3 text-xs text-muted-foreground"></span></hamur-select-item></template>`
 
 const frameworkItem = (name: string) =>
   `<hamur-select-item value="${escapeHtml(name)}" class="${MENU_ITEM}"><hamur-select-item-indicator class="flex size-4 items-center justify-center">${icon("check")}</hamur-select-item-indicator><hamur-select-item-text>${escapeHtml(name)}</hamur-select-item-text></hamur-select-item>`
@@ -255,7 +256,7 @@ export default defineIsland<WorkbenchProps>({
     </hamur-alert-dialog-popup>
   </hamur-alert-dialog-portal>
 </hamur-alert-dialog>
-${FILE_KINDS.map(treeFile).join("")}${treeFolder()}${TREE_FIELD}${FILE_KINDS.map(tab).join("")}${APP_ITEM}`,
+${FILE_KINDS.map(treeFile).join("")}${treeFolder()}${TREE_FIELD}${FILE_KINDS.map(tab).join("")}${appItem()}`,
   hydrate(el, props) {
     let stop: (() => Promise<void>) | undefined
     let gone = false
