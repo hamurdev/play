@@ -1,0 +1,12 @@
+{
+  "extends": "./.hamur/tsconfig.json",
+  "files": [],
+  "include": [],
+  "references": [
+    { "path": "./.hamur/tsconfig.app.json" },
+    { "path": "./.hamur/tsconfig.server.json" },
+    { "path": "./.hamur/tsconfig.shared.json" },
+    { "path": "./.hamur/tsconfig.node.json" },
+    { "path": "./tsconfig.tools.json" }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "name": "hamur-play",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "play.hamur.dev", "custom_domain": true },
+    { "pattern": "*-play.hamur.dev/*", "zone_name": "hamur.dev" },
+  ],
+}

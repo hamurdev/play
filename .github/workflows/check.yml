@@ -1,0 +1,51 @@
+name: check
+
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BUN_CHROME_PATH: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+          no-cache: true
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - name: Restore the base projects and package snapshots
+        id: snapshots
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            public/base
+            public/deps
+          key: snapshots-${{ hashFiles('bun.lock', 'patches/**', 'scripts/**', 'frameworks.ts') }}
+      - name: Make the base projects and package snapshots
+        if: steps.snapshots.outputs.cache-hit != 'true'
+        run: bun scripts/snapshot.ts
+      - name: Snapshot sizes
+        run: ls -l public/base public/deps
+      - run: bun test ./tests
+      - name: Keep the browser test's screenshot and log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: play-test
+          path: test-results/
+          if-no-files-found: ignore

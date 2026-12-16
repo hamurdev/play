@@ -1,0 +1,28 @@
+{
+  "name": "hamur-play",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "hamur dev",
+    "build": "hamur build . --preset cloudflare",
+    "check": "bun fmt --check . && hamur typecheck && bun test ./shared ./server ./scripts",
+    "snapshot": "bun scripts/snapshot.ts",
+    "postinstall": "hamur typegen && bun scripts/runtime.ts"
+  },
+  "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/search": "6.7.3",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "@hamur/adapter-html": "0.2.0",
+    "@vivari/core": "1.14.0",
+    "hamur": "0.2.0"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "typescript": "6.0.3"
+  },
+  "patchedDependencies": {
+    "@vivari/core@1.14.0": "patches/@vivari%2Fcore@1.14.0.patch"
+  }
+}

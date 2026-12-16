@@ -1,0 +1,20 @@
+[fmt]
+printWidth = 120
+tabWidth = 2
+useTabs = false
+semi = false
+singleQuote = false
+ignorePatterns = [
+  ".hamur/",
+  ".output/",
+  "public/base/",
+  "public/deps/",
+  "public/assets/",
+  "public/vendor/",
+  "public/sw.js",
+  "patches/",
+]
+
+[[fmt.overrides]]
+files = ["*.ts"]
+options = { embeddedLanguageFormatting = "off" }

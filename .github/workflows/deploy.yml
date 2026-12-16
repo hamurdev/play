@@ -1,0 +1,65 @@
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+
+  deploy:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HAS_CLOUDFLARE: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+      BUN_CHROME_PATH: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+          no-cache: true
+      - run: bun install --frozen-lockfile
+      - name: Restore the base projects and package snapshots
+        id: snapshots
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            public/base
+            public/deps
+          key: snapshots-${{ hashFiles('bun.lock', 'patches/**', 'scripts/**', 'frameworks.ts') }}
+      - name: Make the base projects and package snapshots
+        if: steps.snapshots.outputs.cache-hit != 'true'
+        run: bun scripts/snapshot.ts
+      - run: bunx hamur build . --preset cloudflare
+      - name: Deploy to Cloudflare
+        if: env.HAS_CLOUDFLARE == 'true'
+        run: bunx wrangler@4.174.0 deploy --config .output/wrangler.json
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: The page and the package index answer 200
+        if: env.HAS_CLOUDFLARE == 'true'
+        run: |
+          # A first deploy creates the custom domain; its DNS record takes a while to resolve.
+          for attempt in $(seq 1 30); do
+            [ "$(curl -s -o /dev/null -w '%{http_code}' https://play.hamur.dev/ || true)" = 200 ] && break
+            sleep 10
+          done
+          for path in / /deps/index.json; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' --retry 3 --retry-delay 2 --retry-all-errors "https://play.hamur.dev${path}" || true)
+            [ "$status" = 200 ] || { echo "::error::${path} answered ${status}"; exit 1; }
+            echo "${path} answers 200"
+          done
