@@ -682,3 +682,65 @@ return { normalizeBuildOptions };`,
     expect(basename(system.resolveFilename("ui", dir).id)).toBe("server.js")
   })
 })
+
+describe("the runtime's Bun.build bindings", () => {
+  const { createBunBuild, transformCacheStats: buildCache } = new Function(
+    "BUN_REVISION",
+    "wyhash",
+    `${["../runtime/node/vendor/es-module-lexer.js", "../runtime/esm.js", "../runtime/transform-cache.js"].map(region).join("\n")}
+${between("//#region ../runtime/builtins/bun-build.js\n", "const LIVE_RELOAD_CLIENT")}
+return { createBunBuild, transformCacheStats };`,
+  )(BUN_REVISION, () => 0) as {
+    createBunBuild: (host: Record<string, unknown>) => {
+      build(options: Record<string, unknown>): Promise<{
+        success: boolean
+        logs: { message: string }[]
+        outputs: { text(): Promise<string> }[]
+      }>
+    }
+    transformCacheStats: { hits: number }
+  }
+  const UI = {
+    "node_modules/ui/package.json": JSON.stringify({
+      name: "ui",
+      exports: { ".": "./index.js", "./reader": "./reader.js" },
+    }),
+    "node_modules/ui/context.js": "export var current = null;\nexport function set(value) {\n  current = value;\n}\n",
+    "node_modules/ui/index.js": 'export { current, set } from "./context.js";\n',
+    "node_modules/ui/reader.js": 'import { current } from "./context.js";\nexport const read = () => current;\n',
+    "entry.js": [
+      'import { current, set } from "ui";',
+      'import { read } from "ui/reader";',
+      "set(1);",
+      "export const seen = [current, read()];",
+    ].join("\n"),
+  }
+  /** What the entry of `dir` exports once a bun build of it runs. */
+  const run = async (dir: string) => {
+    const system = moduleSystem(dir)
+    const { build } = createBunBuild({
+      lazy: (name: string) => (name === "path" ? nodePath : nodeFs),
+      process: { cwd: () => dir },
+      warn: () => {},
+      resolveFrom: (spec: string, fromDir: string, conditions?: string[]) =>
+        system.resolveFilename(spec, fromDir, conditions),
+    })
+    const result = await build({ entrypoints: [join(dir, "entry.js")], target: "bun", format: "cjs" })
+    expect(result.logs.map((log) => log.message)).toEqual([])
+    const module = { exports: {} as Record<string, unknown> }
+    new Function("module", await result.outputs[0]!.text())(module)
+    return module.exports
+  }
+
+  test("two specifiers of one package share its module, and an import reads a binding its module assigns later", async () => {
+    expect((await run(await project(UI))).seen).toEqual([1, 1])
+  })
+
+  test("a build from the transform cache reads the assigned binding too", async () => {
+    const dir = await project(UI)
+    await run(dir)
+    const hits = buildCache.hits
+    expect((await run(dir)).seen).toEqual([1, 1])
+    expect(buildCache.hits).toBeGreaterThan(hits)
+  })
+})
