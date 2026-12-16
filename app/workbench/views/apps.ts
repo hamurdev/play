@@ -31,7 +31,7 @@ export class AppPicker {
     this.#select.hidden = !this.apps.picker
     if (apps !== this.#apps) {
       this.#apps = apps
-      this.island.querySelector("[data-app-list]")!.replaceChildren(
+      this.island.ownerDocument.querySelector("[data-app-list]")!.replaceChildren(
         ...apps.map((path) => {
           const item = cloneTemplate<Valued>(this.island, "app-item")
           item.value = path
