@@ -11,6 +11,7 @@ export interface DraftRecord {
   open: string[]
   active?: string
   preview?: string
+  app?: string
   savedAt: number
 }
 
@@ -59,6 +60,7 @@ export function isDraftRecord(value: unknown): value is DraftRecord {
     record.open.every((path) => typeof path === "string" && isProjectPath(path)) &&
     (record.active === undefined || typeof record.active === "string") &&
     (record.preview === undefined || typeof record.preview === "string") &&
+    (record.app === undefined || typeof record.app === "string") &&
     typeof record.savedAt === "number"
   )
 }
@@ -147,6 +149,8 @@ export interface Start {
   active?: string
   unsaved: Record<string, string>
   preview?: string
+  /** The workspace app the draft or the link ran. */
+  app?: string
   /** The paths the link sets, which a draft on it keeps. */
   pinned: string[]
 }
@@ -171,6 +175,7 @@ export function startProject(
     active: draft?.active !== undefined && open.includes(draft.active) ? draft.active : open[0],
     unsaved,
     preview: draft?.preview ?? link?.preview,
+    app: draft?.app ?? link?.app,
     pinned: Object.keys(linked),
   }
 }
@@ -194,6 +199,7 @@ export function draftRecord(
     open: state.tabs.map((tab) => tab.path),
     active: state.active,
     preview: state.preview.path,
+    app: state.app,
     savedAt: Date.now(),
   }
 }

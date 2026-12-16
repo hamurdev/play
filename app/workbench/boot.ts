@@ -138,10 +138,11 @@ export class Boot {
     return starting
   }
 
-  /** The `dev` step: starts `hamur dev` and ends when port 3000 answers. */
-  startDev(): Promise<void> {
+  /** The `dev` step: starts `hamur dev` in the workspace app `app` and ends when port 3000 answers. */
+  startDev(app: string | undefined): Promise<void> {
     return this.step("dev", async () => {
-      const spawning = (this.#spawning = this.runtime!.startDev(this.#write))
+      if (app === undefined) throw new BootError(bootError.noApp())
+      const spawning = (this.#spawning = this.runtime!.startDev(this.#write, app))
       const dev = await spawning
       this.#signal.throwIfAborted()
       this.#follow(dev)
@@ -190,7 +191,7 @@ export class Boot {
   /** After the page's abort: stops `hamur dev`, then tears the runtime down. */
   async stop(): Promise<void> {
     await this.#starting
-    await this.#spawning
+    await this.#spawning?.catch(() => undefined)
     const runtime = this.runtime
     if (!runtime) return
     try {

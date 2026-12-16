@@ -75,6 +75,15 @@ describe("share links", () => {
     expect(await refusal(files({ ".output/server/index.mjs": "x" }))).toBe(
       'files: ".output/server/index.mjs" is generated and not part of a link',
     )
+    expect(await refusal(files({ "apps/web/.hamur/types.d.ts": "x" }))).toBe(
+      'files: "apps/web/.hamur/types.d.ts" is generated and not part of a link',
+    )
+    expect(await refusal(files({ "packages/base/node_modules/a/index.js": "x" }))).toBe(
+      'files: "packages/base/node_modules/a/index.js" is generated and not part of a link',
+    )
+    expect(await refusal(files({ "apps/web/.git/config": "x" }))).toBe(
+      'files: "apps/web/.git/config" is generated and not part of a link',
+    )
     const many = Object.fromEntries(Array.from({ length: 501 }, (_, at) => [`f${at}.ts`, ""]))
     expect(await refusal(files(many))).toBe("files: 501 paths, at most 500")
     const big = { "big.txt": "a".repeat(5 * 1024 * 1024 + 1) }
@@ -88,6 +97,30 @@ describe("share links", () => {
     expect(await refusal(linkWith(`files=${gzipBase64Url("{}")}&preview=about`))).toBe(
       'preview: "about" does not start with "/"',
     )
+  })
+
+  test("a link keeps the workspace app that ran, after its preview", async () => {
+    const input: LinkInput = {
+      framework: "html",
+      version: "0.3.0",
+      files: { "apps/web/app/pages/index.ts": "x" },
+      preview: "/",
+      app: "apps/web",
+    }
+    const href = await encodeLink(input)
+    expect(href).toEndWith("&preview=/&app=apps/web")
+    expect(await decodeLink(href)).toEqual(input)
+  })
+
+  test("an app that is not a path inside the project is refused", async () => {
+    const link = (app: string) => linkWith(`files=${gzipBase64Url("{}")}&app=${app}`)
+    expect(await refusal(link("../x"))).toBe('app: "../x" is not a path inside the project')
+    expect(await refusal(link("%2Fapps%2Fweb"))).toBe('app: "/apps/web" is not a path inside the project')
+    expect(await refusal(link(""))).toBe('app: "" is not a path inside the project')
+    const error = await encodeLink({ framework: "html", version: "0.3.0", files: {}, app: "apps/../.." }).catch(
+      (thrown: unknown) => thrown,
+    )
+    expect((error as LinkError).message).toBe('app: "apps/../.." is not a path inside the project')
   })
 
   test("encoding refuses what decoding refuses", async () => {

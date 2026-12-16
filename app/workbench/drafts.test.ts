@@ -81,6 +81,14 @@ describe("the project a page starts with", () => {
     expect(start.unsaved).toEqual({ [PAGE]: "typed" })
   })
 
+  test("the draft's workspace app wins over the link's", () => {
+    const link = { framework: "html", version: "0.3.0", files: {}, app: "apps/web" }
+    expect(startProject(base, link, undefined).app).toBe("apps/web")
+    expect(startProject(base, link, record({ app: "apps/admin" })).app).toBe("apps/admin")
+    expect(isDraftRecord(record({ app: "apps/admin" }))).toBe(true)
+    expect(isDraftRecord({ ...record(), app: 1 })).toBe(false)
+  })
+
   test("a record whose paths leave the project is not a draft", () => {
     expect(isDraftRecord(record({ files: { "../etc/passwd": "x" } }))).toBe(false)
     expect(isDraftRecord(record({ open: ["/abs.ts"] }))).toBe(false)

@@ -93,7 +93,7 @@ beforeEach(async () => {
 })
 
 async function bootToReady() {
-  const dev = boot.startDev()
+  const dev = boot.startDev("")
   await tick()
   runtime.dev!.set({ kind: "ready", url: "https://preview" })
   await dev
@@ -117,7 +117,7 @@ describe("hamur dev's life", () => {
   })
 
   test("an exit before ready fails the dev step with the same text", async () => {
-    const dev = outcome(boot.startDev())
+    const dev = outcome(boot.startDev(""))
     await tick()
     runtime.dev!.set({ kind: "exited", code: 127 })
     expect(await dev).toBeInstanceOf(Stopped)
@@ -126,8 +126,15 @@ describe("hamur dev's life", () => {
     expect(clock.timers.size).toBe(0)
   })
 
+  test("a workspace with no app stops the dev step with its message and starts nothing", async () => {
+    expect(await outcome(boot.startDev(undefined))).toBeInstanceOf(Stopped)
+    expect(stateOf(store, "dev")).toBe("failed")
+    expect(store.get().error).toBe(bootError.noApp())
+    expect(runtime.calls).toEqual([])
+  })
+
   test("a stop the page asked for is no error", async () => {
-    const dev = outcome(boot.startDev())
+    const dev = outcome(boot.startDev(""))
     await tick()
     await runtime.stopDev()
     expect(await dev).toBeInstanceOf(Stopped)
@@ -140,7 +147,7 @@ describe("hamur dev's life", () => {
     await bootToReady()
     const first = runtime.dev as CountedLife
     runtime.dev!.set({ kind: "exited", code: 1 })
-    const dev = boot.startDev()
+    const dev = boot.startDev("")
     await tick()
     expect(first.listeners).toBe(0)
     runtime.dev!.set({ kind: "ready", url: "https://preview" })
@@ -153,7 +160,7 @@ describe("hamur dev's life", () => {
 
 describe("the preview's load", () => {
   test("fails after 30 s with no load, leaving no listener or timer, and Retry loads it again", async () => {
-    const dev = boot.startDev()
+    const dev = boot.startDev("")
     await tick()
     runtime.dev!.set({ kind: "ready", url: "https://preview" })
     await dev
@@ -183,7 +190,7 @@ describe("the preview's load", () => {
   })
 
   test("a load asked while one waits is that one, with one listener", async () => {
-    const dev = boot.startDev()
+    const dev = boot.startDev("")
     await tick()
     runtime.dev!.set({ kind: "ready", url: "https://preview" })
     await dev
@@ -242,11 +249,11 @@ describe("a teardown", () => {
     })
 
   test("during dev stops hamur dev and leaves no listener or timer", async () => {
-    await after(boot.startDev())
+    await after(boot.startDev(""))
   })
 
   test("during ready leaves no listener on the frame", async () => {
-    const dev = boot.startDev()
+    const dev = boot.startDev("")
     await tick()
     runtime.dev!.set({ kind: "ready", url: "https://preview" })
     await dev

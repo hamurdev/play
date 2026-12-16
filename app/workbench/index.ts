@@ -16,7 +16,9 @@ import { importKey, importNotice, importPathOf, importRepository, type GitHubSou
 import { decodeLink, encodeLink, LinkError, type LinkInput } from "../../shared/link.ts"
 import { hasPreviewOrigin, previewDomain } from "../../shared/preview.ts"
 import { dependenciesChanged, leftOutLine, LONG_LINK, longLinkLine } from "../../shared/project.ts"
+import { appFramework, workspaceMembers } from "../../shared/workspace.ts"
 import { createAct, describeError } from "./act.ts"
+import { Apps } from "./apps.ts"
 import { Boot, Stopped } from "./boot.ts"
 import {
   DRAFTS_OFF,
@@ -33,6 +35,7 @@ import { Project, type ProjectEvents } from "./project.ts"
 import { RuntimeQueue } from "./queue.ts"
 import { Session } from "./session.ts"
 import { createStore, type PlayState } from "./store.ts"
+import { AppPicker } from "./views/apps.ts"
 import { createAsk } from "./views/dialog.ts"
 import { createEditor, editorState, EditorStates } from "./views/editor.ts"
 import { Output } from "./views/output.ts"
@@ -211,10 +214,24 @@ export function startWorkbench(
   const queue = new RuntimeQueue(async () => {
     await session!.stopDev()
     await boot.step("deps", () => session!.install(write))
-    await boot.startDev()
+    await boot.startDev(store.get().app)
   })
 
   const loadPreview = () => boot.load(preview.frame, () => preview.show(preview.path))
+
+  const apps = new Apps({
+    store,
+    queue,
+    runtime: () => session!,
+    start: (app) => boot.startDev(app),
+    note,
+  })
+
+  const loadRoot = () => boot.load(preview.frame, () => preview.show("/"))
+
+  const switchApp = (app: string) => apps.switch(app).then(loadRoot).catch(unlessStopped)
+
+  const picker = new AppPicker(island, apps, (app) => void act("restart", undefined, () => switchApp(app)), signal)
 
   const reinstall = () => queue.reinstall().then(loadPreview).catch(unlessStopped)
 
@@ -222,7 +239,7 @@ export function startWorkbench(
     queue
       .run(async () => {
         await session!.stopDev()
-        await boot.startDev()
+        await boot.startDev(store.get().app)
       })
       .then(loadPreview)
       .catch(unlessStopped)
@@ -270,7 +287,14 @@ export function startWorkbench(
     let href: string
     try {
       href = await encodeLink(
-        { framework, version, files, open: state.tabs.map((tab) => tab.path), preview: state.preview.path || "/" },
+        {
+          framework,
+          version,
+          files,
+          open: state.tabs.map((tab) => tab.path),
+          preview: state.preview.path || "/",
+          app: workspaceMembers(Object.fromEntries(project.files)) ? state.app : undefined,
+        },
         github ? `${location.origin}${location.pathname}` : location.origin,
       )
     } catch (error) {
@@ -424,6 +448,8 @@ export function startWorkbench(
       signal.throwIfAborted()
       editors.keep(start.unsaved)
       project = new Project(session!, queue, store, base, start.files, projectEvents, start.pinned)
+      apps.read(start.files)
+      apps.choose(start.app)
       preview.path = start.preview ?? "/"
       project.restore(start.open, start.active, Object.keys(start.unsaved))
     })
@@ -431,6 +457,12 @@ export function startWorkbench(
     project!.subscribe(() => {
       tree.update(project!.paths())
       writer?.schedule()
+      apps
+        .changed(project!.files)
+        ?.then(loadRoot)
+        .catch((error: unknown) => {
+          if (!(error instanceof Stopped)) report(error)
+        })
     })
     unwatch = session!.watch((paths) => project!.applyChanges(paths).catch(report))
     for (const part of root.querySelectorAll<HTMLElement>("[data-files], [data-tabs]")) part.inert = false
@@ -456,7 +488,7 @@ export function startWorkbench(
 
     detach = session!.vivari.attachPreview(preview.frame)
     enable("[data-share]")
-    await queue.run(() => boot.startDev())
+    await apps.start()
     await loadPreview()
   }
 
@@ -490,7 +522,19 @@ export function startWorkbench(
       showEmpty(state)
       if (state.active !== last.active) tree.select(state.active)
     }
-    if (project && (state.tabs !== last.tabs || state.active !== last.active || state.preview !== last.preview))
+    if (state.apps !== last.apps || state.layers !== last.layers || state.app !== last.app) {
+      tree.kinds(state.apps, state.layers, state.app)
+      picker.render(state)
+      if (github && project && state.app !== undefined && state.app !== last.app)
+        select.value = appFramework(Object.fromEntries(project.files), state.app)
+    }
+    if (
+      project &&
+      (state.tabs !== last.tabs ||
+        state.active !== last.active ||
+        state.preview !== last.preview ||
+        state.app !== last.app)
+    )
       writer?.schedule()
     last = state
   })

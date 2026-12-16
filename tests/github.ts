@@ -8,6 +8,8 @@ export interface Repository {
   commit: string
   /** The repository's files at `commit`, by their path from its root. */
   files: Record<string, string | Uint8Array>
+  /** Tags that name `commit`. */
+  tags?: string[]
   /** Tree entries that are not plain files: a submodule (`commit`) or a symlink (mode `120000`). */
   extra?: { path: string; type: "blob" | "commit"; mode: string; size?: number }[]
 }
@@ -24,7 +26,7 @@ const CORS = {
 }
 
 /**
- * GitHub's API and raw hosts for one repository: the commit answers for `HEAD`, `main` and its own SHA, any other ref
+ * GitHub's API and raw hosts for one repository: the commit answers for `HEAD`, `main`, its tags and its own SHA, any other ref
  * is GitHub's 422, any other repository a 404. `before` answers a URL first when it returns a response.
  */
 export function gitHubStandIn(repository: Repository, before?: (url: string) => Response | undefined): StandIn {
@@ -44,7 +46,7 @@ export function gitHubStandIn(repository: Repository, before?: (url: string) => 
     if (url === api) return json({ full_name: `${owner}/${repo}` })
     if (url.startsWith(`${api}/commits/`)) {
       const ref = decodeURIComponent(url.slice(`${api}/commits/`.length))
-      if (ref !== "HEAD" && ref !== "main" && ref !== commit)
+      if (ref !== "HEAD" && ref !== "main" && ref !== commit && !repository.tags?.includes(ref))
         return json({ message: `No commit found for SHA: ${ref}` }, 422)
       return json({ sha: commit, commit: { tree: { sha: tree } } })
     }
