@@ -37,6 +37,18 @@ async function until<T>(what: string, read: () => Promise<T | undefined>, timeou
 }
 
 const OUTPUT = 'document.querySelector("[data-output]")?.textContent ?? ""'
+const TIMING = `(() => {
+  const t = globalThis.playTiming
+  if (!t) return "(no timing)"
+  const steps = [...document.querySelectorAll("[data-step]")].map((step) => "  step " + step.dataset.step + ": " + (step.dataset.ms ?? "-") + " ms")
+  return [
+    "Boot steps:", ...steps,
+    "Probes:", ...Object.entries(t.probes).map(([name, ms]) => "  " + name + ": " + ms + " ms"),
+    "Marks (ms since the dev spawn):", ...t.steps.map((step) => "  " + String(step.ms).padStart(6) + "  " + step.label),
+    "Output (ms since the dev spawn):", ...t.lines.map((line) => "  " + String(line.ms).padStart(6) + "  " + line.text),
+    "Page: " + Math.round(performance.now()) + " ms since navigation",
+  ].join("\\n")
+})()`
 const HYDRATED = 'document.readyState === "complete" && typeof history.state?.hamurKey === "string"'
 const STATUS = `[...document.querySelectorAll("[data-step]")]
   .map((step) => step.dataset.step + " " + (step.dataset.state ?? "waiting"))
@@ -57,6 +69,8 @@ async function report(tab: Tab, scheme: ColorScheme, error: unknown): Promise<vo
     `Preview document: ${await read(tab.evaluateInFrame(isPreview, "document.documentElement.outerHTML.slice(0, 4000)"))}`,
     "Output:",
     String(await read(tab.evaluate<string>(OUTPUT))),
+    "Timing:",
+    String(await read(tab.evaluate<string>(TIMING))),
     "Console, errors and requests:",
     ...tab.events,
   ]
@@ -127,7 +141,7 @@ async function parts(tab: Tab, base: Record<string, string>): Promise<void> {
 }
 
 async function playground(tab: Tab, base: Record<string, string>, heading: string): Promise<string> {
-  await tab.navigate(url("/"))
+  await tab.navigate(url("/?timing"))
   await until("the boot steps did not reach ready", () =>
     tab.evaluate<boolean>('document.querySelector(\'[data-step="ready"]\')?.dataset.state === "done"'),
   )
@@ -141,16 +155,20 @@ async function playground(tab: Tab, base: Record<string, string>, heading: strin
   )
   // The server's HTML shows the <h1> before the client bundle runs; a save made then reaches no hot-update socket.
   await until("the preview did not hydrate", () => tab.evaluateInFrame<boolean>(isPreview, HYDRATED))
+  console.log(`Timing at hydration:\n${await tab.evaluate<string>(TIMING)}`)
   await previewText('document.documentElement.dataset.playMark = "kept"')
 
   await tab.click(".cm-content")
   await tab.chord("a", ["Control"])
   await tab.insertText(EDIT)
+  const saved = performance.now()
   await tab.chord("s", ["Control"])
 
   await until("the preview did not show the saved edit", async () =>
     (await previewText('document.querySelector("h1")?.textContent ?? ""')) === EDITED ? true : undefined,
   )
+  console.log(`The edit reached the preview ${Math.round(performance.now() - saved)} ms after the save`)
+  console.log(`Timing after the edit:\n${await tab.evaluate<string>(TIMING)}`)
   expect(await previewText("document.documentElement.dataset.playMark")).toBe("kept")
 
   const output = await tab.evaluate<string>(OUTPUT)

@@ -31,7 +31,7 @@ import { ask } from "./ask.ts"
 import { createEditor, editorState } from "./editor.ts"
 import { icons } from "./icons.ts"
 import { Output } from "./output.ts"
-import { BootError, Session } from "./session.ts"
+import { BootError, Session, TIMING } from "./session.ts"
 import { ICON_BUTTON } from "./ui.ts"
 
 export interface WorkbenchOptions {
@@ -559,6 +559,8 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       if (!snapshot.ok) throw new BootError(bootError.download(framework, snapshot.status))
       await session!.deps(write)
     })
+
+    if (TIMING) await session!.probe(write)
 
     detach = session!.vivari.attachPreview(frame)
     session!.watch(() => void renderTree())
