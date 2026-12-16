@@ -1,10 +1,20 @@
 import { describe, expect, test } from "bun:test"
+import { dirname, join } from "node:path"
 import { KernelBridge } from "@vivari/core"
 
 const source = await Bun.file(Bun.resolveSync("@vivari/core", import.meta.dir)).text()
 const normalizeDomain = new Function(
   `${/function normalizeDomain\(raw\) \{[\s\S]*?\n\}/.exec(source)![0]}; return normalizeDomain`,
 )() as (raw: string | undefined) => string | undefined
+
+const assets = join(dirname(Bun.resolveSync("@vivari/core", import.meta.dir)), "assets")
+const asset = async (pattern: string) => {
+  const [name] = await Array.fromAsync(new Bun.Glob(pattern).scan({ cwd: assets }))
+  return Bun.file(join(assets, name!)).text()
+}
+const { MIN_BUN, bunRefusal } = (await import(
+  join(dirname(Bun.resolveSync("hamur", import.meta.dir)), "shared/runtimes.ts")
+)) as { MIN_BUN: string; bunRefusal: (version: string) => Error | undefined }
 
 const wildcard = (domain: string) =>
   Object.assign(Object.create(KernelBridge.prototype), {
@@ -51,5 +61,29 @@ describe("the runtime patch", () => {
     expect(production.isTrustedPreviewOrigin("https://k3f9a2xh--3000-play.hamur.dev")).toBe(true)
     expect(production.isTrustedPreviewOrigin("https://k3f9a2xh--3000-play.hamur.dev:8443")).toBe(false)
     expect(production.isTrustedPreviewOrigin("https://k3f9a2xh--3000-play.evil.dev")).toBe(false)
+  })
+})
+
+describe("the runtime's Bun version", () => {
+  test("Bun.version is the oldest Bun Hamur runs on and Bun.revision names the shim", async () => {
+    const worker = await asset("process-worker-*.js")
+    const version = /const BUN_VERSION = "([^"]+)";/.exec(worker)?.[1]
+    expect(version).toBe(MIN_BUN)
+    expect(bunRefusal(version!)).toBeUndefined()
+    expect(worker).toContain(`const BUN_REVISION = "${MIN_BUN}-vivari";`)
+    expect(worker).toMatch(/version: BUN_VERSION,\s+revision: BUN_REVISION,/)
+    expect(worker).toContain(`version_with_sha: "v${MIN_BUN} (${MIN_BUN}-vivari)",`)
+  })
+
+  test("the bun command reports the same version without the Bun global", async () => {
+    expect(await asset("kernel-worker-*.js")).toContain(`const VERSION_FALLBACK = '${MIN_BUN}';`)
+  })
+
+  test("no runtime file still claims the shim's original version", async () => {
+    const dist = dirname(assets)
+    const stale: string[] = []
+    for await (const name of new Bun.Glob("**/*.js").scan({ cwd: dist }))
+      if ((await Bun.file(join(dist, name)).text()).includes("1.1.34")) stale.push(name)
+    expect(stale).toEqual([])
   })
 })
