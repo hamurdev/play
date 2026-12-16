@@ -21,6 +21,16 @@ export interface TransformCacheProcess {
   readMs: number
   writeMs: number
   transformMs: number
+  resolves: number
+  resolveMs: number
+  linked: number
+  linkMs: number
+  live: number
+  liveMs: number
+  bundleLinked: number
+  bundleLinkMs: number
+  bundleLive: number
+  bundleLiveMs: number
 }
 
 export interface TransformCacheReport {
