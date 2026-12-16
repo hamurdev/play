@@ -67,6 +67,12 @@ export class Session implements Runtime {
     if (status === "missing") await this.install(write)
   }
 
+  /** The entries of the runtime's transform cache in the project's `node_modules`. */
+  async transformCacheEntries(): Promise<number> {
+    const dir = `${APP_DIR}/node_modules/.cache/vivari`
+    return (await this.vivari.fs.exists(dir)) ? (await this.vivari.fs.readdir(dir)).length : 0
+  }
+
   async install(write: Write): Promise<void> {
     const install = await this.vivari.spawn("bun", ["install"], { cwd: APP_DIR })
     pipe(install, write)

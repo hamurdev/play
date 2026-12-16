@@ -624,6 +624,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       if (!snapshot.ok) throw new BootError(bootError.download(framework, snapshot.status))
       await session!.deps(write)
     })
+    find('[data-step="deps"]').dataset.transformCache = String(await session!.transformCacheEntries())
 
     detach = session!.vivari.attachPreview(frame)
     for (const button of root.querySelectorAll<HTMLButtonElement>("[data-share], [data-new-file], [data-new-folder]")) {

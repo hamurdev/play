@@ -299,6 +299,9 @@ async function playground(tab: Tab, base: Record<string, string>, heading: strin
   await until("the boot steps did not reach ready", () =>
     tab.evaluate<boolean>('document.querySelector(\'[data-step="ready"]\')?.dataset.state === "done"'),
   )
+  expect(
+    Number(await tab.evaluate<string>('document.querySelector(\'[data-step="deps"]\')?.dataset.transformCache ?? "0"')),
+  ).toBeGreaterThan(0)
   const port = new URL(url("/")).port
   const src = await tab.evaluate<string>('document.querySelector("iframe[data-preview]").src')
   expect(src).toMatch(new RegExp(`^http://[a-z0-9]+--3000-play\\.hamur\\.localhost:${port}/`))

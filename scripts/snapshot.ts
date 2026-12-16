@@ -21,6 +21,8 @@ const PAGE = `<!doctype html>
 <script type="module">
 import { Vivari } from "/vivari.js"
 const APP = "/home/user/app"
+const CACHE = APP + "/node_modules/.cache/vivari"
+const ANSWER = 'const response = await fetch("http://localhost:3000/"); await response.arrayBuffer(); console.log("GET / " + response.status); process.exit(response.ok ? 0 : 1)'
 const tree = (files) => {
   const top = {}
   for (const [path, text] of Object.entries(files)) {
@@ -37,6 +39,37 @@ const project = async (vivari, framework) => {
   await vivari.fs.mkdir(APP, { recursive: true })
   await vivari.mount(tree(files), { mountPoint: APP })
 }
+const warm = async (vivari) => {
+  let stop = () => {}
+  const listening = new Promise((resolve) => {
+    stop = vivari.on("server-ready", (port) => {
+      if (port === 3000) resolve("ready")
+    })
+  })
+  const started = performance.now()
+  const dev = await vivari.spawn("bun", ["node_modules/hamur/bin/hamur.ts", "dev"], { cwd: APP })
+  const output = dev.output.text()
+  let result
+  try {
+    const first = await Promise.race([listening, dev.exit, new Promise((resolve) => setTimeout(() => resolve("timeout"), 180000))])
+    if (first !== "ready")
+      result = { code: -1, output: first === "timeout" ? "hamur dev did not listen on port 3000 within 180 s" : \`hamur dev exited with \${first}\` }
+    else {
+      await vivari.fs.writeFile("/home/user/answer.mjs", ANSWER)
+      const answer = await vivari.spawn("bun", ["/home/user/answer.mjs"], { cwd: APP })
+      const [answerOutput, answerCode] = await Promise.all([answer.output.text(), answer.exit])
+      result = answerCode === 0
+        ? { code: 0, devMs: Math.round(performance.now() - started) }
+        : { code: -1, output: \`GET / on port 3000 failed with \${answerCode}\\n\${answerOutput}\` }
+    }
+  } finally {
+    stop()
+    dev.kill()
+    await dev.exit
+  }
+  if (result.code !== 0) result.output += "\\n" + (await output)
+  return result
+}
 window.snapshot = async (framework) => {
   const vivari = await Vivari.boot({ serviceWorkerUrl: false })
   try {
@@ -49,10 +82,27 @@ window.snapshot = async (framework) => {
     const lockfiles = {}
     for (const name of ${JSON.stringify(LOCKFILES)})
       if (await vivari.fs.exists(\`\${APP}/\${name}\`)) lockfiles[name] = await vivari.fs.readFile(\`\${APP}/\${name}\`, "utf-8")
+    const bytesBefore = (await vivari.exportDeps(APP)).snapshot.byteLength
+    const warmed = await warm(vivari)
+    if (warmed.code !== 0) return warmed
+    const entries = (await vivari.fs.exists(CACHE)) ? (await vivari.fs.readdir(CACHE)).filter((name) => /^[0-9a-f]{16}\\.js$/.test(name)) : []
+    let cacheBytes = 0
+    for (const name of entries) cacheBytes += (await vivari.fs.stat(\`\${CACHE}/\${name}\`)).size
     const deps = await vivari.exportDeps(APP)
     const upload = await fetch(\`/deps/\${framework}.bin\`, { method: "POST", body: deps.snapshot })
     if (!upload.ok) return { code: -1, output: \`the upload of \${framework}.bin answered \${upload.status}\` }
-    return { code, output, keys: deps.keys, bytes: deps.snapshot.byteLength, installMs, lockfiles }
+    return {
+      code,
+      output,
+      keys: deps.keys,
+      bytes: deps.snapshot.byteLength,
+      bytesBefore,
+      installMs,
+      devMs: warmed.devMs,
+      cacheEntries: entries.length,
+      cacheBytes,
+      lockfiles,
+    }
   } finally {
     vivari.teardown()
   }
@@ -75,7 +125,11 @@ interface Snapshot {
   output: string
   keys?: string[]
   bytes?: number
+  bytesBefore?: number
   installMs?: number
+  devMs?: number
+  cacheEntries?: number
+  cacheBytes?: number
   lockfiles?: Record<string, string>
 }
 
@@ -159,7 +213,8 @@ try {
   for (const framework of FRAMEWORKS) {
     const made = await view.evaluate<Snapshot>(`snapshot(${JSON.stringify(framework)})`)
     if (made.code !== 0 || !made.keys || made.bytes === undefined || !made.lockfiles)
-      fail(`bun install of the ${framework} base project exited with ${made.code}\n${made.output}`)
+      fail(`the ${framework} base project's dependency snapshot failed with ${made.code}\n${made.output}`)
+    if (!made.cacheEntries) fail(`hamur dev in the ${framework} base project wrote no transform cache`)
     // ensureDeps keys a project on its lockfile and the package manager it names: the base carries the lockfile the snapshot was keyed on.
     const basePath = join(baseDir, `${framework}.json`)
     const base = (await Bun.file(basePath).json()) as Record<string, string>
@@ -173,6 +228,9 @@ try {
     console.log(`base/${framework}.json: with ${Object.keys(made.lockfiles).join(", ") || "no lockfile"}`)
     for (const key of made.keys) manifest[key] = { asset: `${framework}.bin`, bytes: made.bytes }
     console.log(`deps/${framework}.bin: ${made.bytes} bytes, bun install ${made.installMs} ms in the runtime`)
+    console.log(
+      `deps/${framework}.bin: transform cache ${made.cacheEntries} entries, ${made.cacheBytes} bytes; the snapshot ${made.bytesBefore} bytes before it, ${made.bytes} after; hamur dev answered / in ${made.devMs} ms`,
+    )
   }
   await Bun.write(join(depsDir, "index.json"), JSON.stringify(manifest, null, 2))
 

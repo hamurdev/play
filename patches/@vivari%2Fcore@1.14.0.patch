@@ -12,7 +12,7 @@ index 9c5b5275b46879700647d8d50433b6a5429c52cc..d78394bb21506eda88f210a25f0e7823
  function err(s) { process.stderr.write(s + NL); }
  
 diff --git a/dist/assets/process-worker-BUQ7_7sK.js b/dist/assets/process-worker-BUQ7_7sK.js
-index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f3b24d79948f6dc67382edc0a226486e4009cb54 100644
+index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323fa699204 100644
 --- a/dist/assets/process-worker-BUQ7_7sK.js
 +++ b/dist/assets/process-worker-BUQ7_7sK.js
 @@ -95869,12 +95869,12 @@ const HMR_RUNTIME = String.raw`(function (defs, cache, load, entry) {
@@ -74,7 +74,71 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f3b24d79948f6dc67382edc0a226486e
  		"})();",
  		""
  	].join("\n");
-@@ -98151,6 +98157,7 @@ function requireResolver(resolveFrom) {
+@@ -97306,23 +97312,49 @@ async function bundleEntry({ entry, entrySpec, config, host, hooks }) {
+ 				return null;
+ 			}
+ 		}
++		const transformInput = {
++			source,
++			filename: id,
++			loader,
++			define: config.define,
++			jsx: loader === "jsx" || loader === "tsx" ? jsxFor(id) : void 0,
++			refresh: refreshParser && loader !== "json" && loader !== "text" && !/[\\/]node_modules[\\/]/.test(id) ? refreshParser : null
++		};
++		const cacheFile = virtual || config.hmr ? null : transformCacheFile(id, {
++			loader,
++			jsx: transformInput.jsx,
++			define: config.define
++		}, source);
++		const cached = cacheFile && readTransformCache(fs, cacheFile);
+ 		let transformed;
+-		try {
+-			transformed = transformModule({
+-				source,
+-				filename: id,
+-				loader,
+-				define: config.define,
+-				jsx: loader === "jsx" || loader === "tsx" ? jsxFor(id) : void 0,
+-				refresh: refreshParser && loader !== "json" && loader !== "text" && !/[\\/]node_modules[\\/]/.test(id) ? refreshParser : null
+-			});
+-		} catch (e) {
+-			error(`Failed to transform ${id}: ${e && e.message || e}`, { file: id });
+-			modules.delete(id);
+-			return null;
++		if (cached) transformed = {
++			...cached.meta,
++			code: cached.code,
++			kind: cached.kind
++		};
++		else {
++			try {
++				transformed = transformModule(transformInput);
++			} catch (e) {
++				error(`Failed to transform ${id}: ${e && e.message || e}`, { file: id });
++				modules.delete(id);
++				return null;
++			}
++			if (cacheFile) writeTransformCache(fs, cacheFile, transformed.kind, {
++				requires: transformed.requires,
++				dynamic: transformed.dynamic,
++				exportNames: transformed.exportNames,
++				starFrom: transformed.starFrom
++			}, transformed.code);
+ 		}
+ 		record.code = transformed.code;
+-		record.preEsm = transformed.preEsm;
++		if (cached && cached.kind === "esm") {
++			let preEsm;
++			Object.defineProperty(record, "preEsm", {
++				enumerable: true,
++				get: () => preEsm === void 0 ? preEsm = transformModule(transformInput).preEsm : preEsm
++			});
++		} else record.preEsm = transformed.preEsm;
+ 		record.dynamic = new Set(transformed.dynamic || []);
+ 		record.source = source;
+ 		record.imports = [];
+@@ -98151,6 +98183,7 @@ function requireResolver(resolveFrom) {
  }
  const LIVE_RELOAD_CLIENT = hmrClientLine("/_bun/hmr");
  const UPDATE_CHUNKS_KEPT = 20;
@@ -82,7 +146,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f3b24d79948f6dc67382edc0a226486e
  function textFrame(text) {
  	const payload = new TextEncoder().encode(text);
  	const n = payload.length;
-@@ -98297,14 +98304,15 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98297,14 +98330,15 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  	const assets = /* @__PURE__ */ new Map();
  	const pages = /* @__PURE__ */ new Map();
  	let staticConfig = null;
@@ -100,7 +164,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f3b24d79948f6dc67382edc0a226486e
  			socket.write(frame);
  		} catch {}
  	};
-@@ -98342,12 +98350,72 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98342,12 +98376,72 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  		while (updates.length > UPDATE_CHUNKS_KEPT) assets.delete(updates.shift());
  	};
  	const rel = (file) => file.startsWith("/") ? path.relative(cwd, file) : file;
@@ -174,7 +238,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f3b24d79948f6dc67382edc0a226486e
  			} catch (e) {
  				const message = String(e && e.message || e);
  				console.error("[Bun] " + message);
-@@ -98357,45 +98425,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98357,45 +98451,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  				});
  				continue;
  			}
@@ -221,7 +285,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f3b24d79948f6dc67382edc0a226486e
  		}
  	}
  	function serveStatic() {
-@@ -98424,11 +98454,14 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98424,11 +98480,14 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  		for (const [file, t] of page.inputs) if (mtime(file) !== t) return false;
  		return true;
  	};
@@ -238,7 +302,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f3b24d79948f6dc67382edc0a226486e
  		const head = [];
  		const { plugins, define } = serveStatic();
  		const resolveRef = (ref) => ref.startsWith("/") ? path.join(cwd, ref) : path.resolve(dir, ref);
-@@ -98467,7 +98500,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98467,7 +98526,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  			for (const key of Object.keys(result.metafile.inputs)) {
  				if (key.includes(":") && !key.startsWith("/")) continue;
  				const file = path.resolve(cwd, key);
@@ -247,7 +311,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f3b24d79948f6dc67382edc0a226486e
  			}
  			const js = result.outputs.find((o) => o.kind === "entry-point");
  			const css = result.outputs.find((o) => o.kind === "asset" && o.loader === "css");
-@@ -98525,19 +98558,35 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98525,19 +98584,35 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  			const index = bundle.index;
  			const key = (development ? hmr ? "hmr" : "dev" : "prod") + "\0" + index;
  			let page = pages.get(key);
@@ -292,7 +356,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f3b24d79948f6dc67382edc0a226486e
  			const drop = () => clients.delete(socket);
  			socket.on("data", (d) => {
  				if (d && d.length && (d[0] & 15) === 8) {
-@@ -98561,7 +98610,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98561,7 +98636,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  				w.close();
  			} catch {}
  			watchers.clear();
@@ -301,7 +365,166 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f3b24d79948f6dc67382edc0a226486e
  				socket.destroy();
  			} catch {}
  			clients.clear();
-@@ -112897,8 +112946,8 @@ const rangeHeader = ({ start, end }) => "bytes=" + (start || 0) + "-" + (end ===
+@@ -98574,6 +98649,66 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+ 	};
+ }
+ //#endregion
++//#region ../runtime/transform-cache.js
++const TRANSFORM_CACHE_DIR = "node_modules/.cache/vivari";
++const transformCacheEncoder = new TextEncoder();
++function fnv1a64(text) {
++	const bytes = transformCacheEncoder.encode(text);
++	let h0 = 8997, h1 = 33826, h2 = 40164, h3 = 52210;
++	for (let k = 0; k < bytes.length; k++) {
++		h0 ^= bytes[k];
++		const t0 = h0 * 435;
++		const t1 = h1 * 435 + (t0 >>> 16);
++		const t2 = h2 * 435 + (h0 << 8) + (t1 >>> 16);
++		const t3 = h3 * 435 + (h1 << 8) + (t2 >>> 16);
++		h0 = t0 & 65535;
++		h1 = t1 & 65535;
++		h2 = t2 & 65535;
++		h3 = t3 & 65535;
++	}
++	return [h3, h2, h1, h0].map((h) => h.toString(16).padStart(4, "0")).join("");
++}
++function transformCacheFile(filename, options, source) {
++	const at = filename.indexOf("/node_modules/");
++	if (at < 0) return null;
++	const key = fnv1a64(BUN_REVISION + "\0" + filename + "\0" + JSON.stringify(options === void 0 ? null : options) + "\0" + source);
++	return filename.slice(0, at) + "/" + TRANSFORM_CACHE_DIR + "/" + key + ".js";
++}
++function readTransformCache(fs, file) {
++	let text;
++	try {
++		text = fs.readFileSync(file, "utf8");
++	} catch {
++		return null;
++	}
++	const nl = text.indexOf("\n");
++	const head = /^\/\/(esm|cjs) (.*)$/.exec(nl < 0 ? text : text.slice(0, nl));
++	if (!head) return null;
++	let meta;
++	try {
++		meta = JSON.parse(head[2]);
++	} catch {
++		return null;
++	}
++	return {
++		kind: head[1],
++		meta,
++		code: nl < 0 ? "" : text.slice(nl + 1)
++	};
++}
++function writeTransformCache(fs, file, kind, meta, code) {
++	const temp = file + "." + Math.random().toString(36).slice(2) + ".tmp";
++	try {
++		fs.mkdirSync(file.slice(0, file.lastIndexOf("/")), { recursive: true });
++		fs.writeFileSync(temp, "//" + kind + " " + JSON.stringify(meta) + "\n" + code);
++		fs.renameSync(temp, file);
++	} catch {
++		try {
++			fs.unlinkSync(temp);
++		} catch {}
++	}
++}
++//#endregion
+ //#region ../runtime/module.js
+ const RealEval = eval;
+ function compileWrapper(params, body, filename, wantAsync) {
+@@ -98805,8 +98940,8 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
+ 		}
+ 		return null;
+ 	}
+-	function importsModuleInProgress(esmSrc, fromDir) {
+-		for (const spec of esmBindingImportSpecs(esmSrc)) {
++	function importsModuleInProgress(specs, fromDir) {
++		for (const spec of specs) {
+ 			let r;
+ 			try {
+ 				r = resolveFilename(spec, fromDir);
+@@ -98981,30 +99116,51 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
+ 		if (pnpmPatched != null) source = pnpmPatched;
+ 		const libsqlPatched = maybePatchLibsqlNative(source, filename);
+ 		if (libsqlPatched != null) source = libsqlPatched;
+-		const tsCompiled = maybeTranspileTypeScript(source, filename, jsxOptionsFor(filename));
+-		if (tsCompiled != null) source = tsCompiled;
++		const jsxOptions = jsxOptionsFor(filename);
+ 		const dh = globalThis.__vvDebugHook;
+-		if (dh && dh.shouldInstrument(filename)) try {
+-			const woven = dh.instrument(source, filename, { isModule: /(^|[\n;])\s*(import|export)\b/.test(source) });
+-			if (typeof woven === "string" && woven.length) source = woven;
+-		} catch {}
++		const instrumented = !!(dh && dh.shouldInstrument(filename));
++		const cacheFile = instrumented ? null : transformCacheFile(filename, jsxOptions, source);
++		const cached = cacheFile && readTransformCache(fs, cacheFile);
++		const patched = source;
+ 		let isEsm = false;
+ 		let esmSource = null;
+-		if (path.extname(filename) !== ".cjs") {
+-			const esm = transpileEsm(source, filename);
+-			if (esm != null) {
+-				esmSource = source;
+-				source = esm;
+-				isEsm = true;
+-				if (importsModuleInProgress(esmSource, path.dirname(filename))) {
+-					const live = transpileEsmLive(esmSource, filename);
+-					if (live != null) source = live;
++		let bindings = null;
++		if (cached) {
++			source = cached.code;
++			isEsm = cached.kind === "esm";
++			bindings = cached.meta.bindings || [];
++		} else {
++			const tsCompiled = maybeTranspileTypeScript(source, filename, jsxOptions);
++			if (tsCompiled != null) source = tsCompiled;
++			if (instrumented) try {
++				const woven = dh.instrument(source, filename, { isModule: /(^|[\n;])\s*(import|export)\b/.test(source) });
++				if (typeof woven === "string" && woven.length) source = woven;
++			} catch {}
++			if (path.extname(filename) !== ".cjs") {
++				const esm = transpileEsm(source, filename);
++				if (esm != null) {
++					esmSource = source;
++					source = esm;
++					isEsm = true;
++					bindings = esmBindingImportSpecs(esmSource);
+ 				}
+ 			}
++			if (!isEsm) {
++				const rewritten = rewriteCjsDynamicImport(source, filename);
++				if (rewritten != null) source = rewritten;
++			}
++			if (cacheFile) writeTransformCache(fs, cacheFile, isEsm ? "esm" : "cjs", isEsm ? { bindings } : {}, source);
+ 		}
+-		if (!isEsm) {
+-			const rewritten = rewriteCjsDynamicImport(source, filename);
+-			if (rewritten != null) source = rewritten;
++		const esmInput = () => {
++			if (esmSource == null) {
++				const ts = maybeTranspileTypeScript(patched, filename, jsxOptions);
++				esmSource = ts != null ? ts : patched;
++			}
++			return esmSource;
++		};
++		if (isEsm && importsModuleInProgress(bindings, path.dirname(filename))) {
++			const live = transpileEsmLive(esmInput(), filename);
++			if (live != null) source = live;
+ 		}
+ 		const dirname = path.dirname(filename);
+ 		const require = makeRequire(dirname);
+@@ -99032,8 +99188,8 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
+ 			try {
+ 				return wrapper.call(module.exports, module.exports, require, module);
+ 			} catch (e) {
+-				if (esmSource != null && e instanceof ReferenceError && /before initialization|is not defined/.test(e && e.message || "")) {
+-					const live = transpileEsmLive(esmSource, filename);
++				if (isEsm && e instanceof ReferenceError && /before initialization|is not defined/.test(e && e.message || "")) {
++					const live = transpileEsmLive(esmInput(), filename);
+ 					if (live != null) {
+ 						let w2;
+ 						try {
+@@ -112897,8 +113053,8 @@ const rangeHeader = ({ start, end }) => "bytes=" + (start || 0) + "-" + (end ===
  //#endregion
  //#region ../runtime/builtins/bun.js
  const HASH_UNSUPPORTED = (name) => `Bun.hash.${name}() is not implemented in the Vivari shim. The other members (wyhash, crc32, adler32, xxHash32/64, murmur32v2/v3, murmur64v2, cityHash32/64) are byte-exact; ${name} is omitted rather than approximated because we have no reference vector to verify a port against.`;
@@ -312,7 +535,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f3b24d79948f6dc67382edc0a226486e
  function lazySqliteHost(getHost) {
  	return {
  		getEngine: () => getHost().getEngine(),
-@@ -113507,7 +113556,7 @@ function createBunRuntime({ process, Buffer, require, makeCwdRequire, resolveFro
+@@ -113507,7 +113663,7 @@ function createBunRuntime({ process, Buffer, require, makeCwdRequire, resolveFro
  			try {
  				socket.setTimeout(0);
  			} catch {}
@@ -321,7 +544,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f3b24d79948f6dc67382edc0a226486e
  			return true;
  		};
  		if (!(wsHandlers || fetchHandler) && routes && htmlMode.development && htmlMode.hmr) server.on("upgrade", (req, socket) => {
-@@ -114252,7 +114301,7 @@ function createBunRuntime({ process, Buffer, require, makeCwdRequire, resolveFro
+@@ -114252,7 +114408,7 @@ function createBunRuntime({ process, Buffer, require, makeCwdRequire, resolveFro
  			return process.cwd();
  		},
  		origin: "",
