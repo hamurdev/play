@@ -45,7 +45,7 @@ class Stopped extends Error {}
 
 type Valued = HTMLElement & { value: unknown }
 type Tree = Valued & { expanded: unknown[] }
-type TreeItem = Valued & { selectable?: boolean }
+type TreeItem = Valued & { selectable?: boolean; expandable?: boolean }
 type Splitter = HTMLElement & { orientation: "horizontal" | "vertical" }
 type Toaster = HTMLElement & { manager: { add(toast: { title: string; description?: string }): unknown } }
 type Toggled = HTMLElement & { disabled: boolean }
@@ -321,6 +321,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
     if (entry.folder) {
       item.dataset.folder = ""
       item.selectable = false
+      item.expandable = true
     }
     const content = element(
       "hamur-tree-item-content",

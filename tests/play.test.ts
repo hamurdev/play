@@ -77,6 +77,16 @@ async function parts(tab: Tab, base: Record<string, string>): Promise<void> {
     '[...document.querySelectorAll("hamur-tree-item[data-path]:not([data-folder])")].map((item) => item.dataset.path)',
   )
   for (const path of files) expect(items.filter((item) => item === path)).toEqual([path])
+  expect(files.filter((path) => path.split("/").length > 2).length).toBeGreaterThan(0)
+  const unseen = await tab.evaluate<string[]>(
+    '[...document.querySelectorAll("hamur-tree-item[data-path]")].filter((item) => !item.querySelector(":scope > hamur-tree-item-content")?.checkVisibility()).map((item) => item.dataset.path)',
+  )
+  expect(unseen).toEqual([])
+  expect(
+    await tab.evaluate<string[]>(
+      '[...document.querySelectorAll("hamur-tree-item[data-folder]")].filter((item) => item.getAttribute("aria-expanded") !== "true").map((item) => item.dataset.path)',
+    ),
+  ).toEqual([])
   expect(await tab.evaluate<string>(selectedFile)).toBe(PAGE)
 
   const second = files.includes("package.json") ? "package.json" : files.find((path) => path !== PAGE)!
