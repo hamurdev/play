@@ -1,0 +1,6 @@
+{
+  "extends": "./.hamur/tsconfig.json",
+  "compilerOptions": { "resolveJsonModule": true },
+  "include": ["frameworks.ts", "scripts", "tests", "shared/**/*.test.ts", "server/**/*.test.ts"],
+  "exclude": []
+}

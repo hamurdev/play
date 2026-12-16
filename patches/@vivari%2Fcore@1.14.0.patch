@@ -1,0 +1,32 @@
+diff --git a/dist/index.js b/dist/index.js
+index af74f6da452106c03c0c15cc00dcf012fa4b3685..598c130ccc3e5fe9f0e244e1a6971dd64566e22b 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -327,8 +327,10 @@ var KernelBridge = class {
+ 		if (!origin) return false;
+ 		if (this.previewMode === "shared") return origin === this.previewOrigin;
+ 		if (this.previewMode === "wildcard") try {
+-			const host = new URL(origin).hostname;
+-			return host.startsWith(`${this.previewToken}--`) && host.endsWith(this.wildcardSuffix);
++			const url = new URL(origin);
++			const [domainHost, domainPort = ""] = this.wildcardDomain.split(":");
++			const hostSuffix = `${this.wildcardTag ? `-${this.wildcardTag}` : ""}.${domainHost}`;
++			return url.hostname.startsWith(`${this.previewToken}--`) && url.hostname.endsWith(hostSuffix) && url.port === domainPort;
+ 		} catch {
+ 			return false;
+ 		}
+@@ -598,10 +600,12 @@ function normalizeDomain(raw) {
+ 	if (!raw) return void 0;
+ 	let d = raw.trim().toLowerCase();
+ 	try {
+-		if (d.includes("://")) d = new URL(d).hostname;
++		if (d.includes("://")) d = new URL(d).host;
+ 	} catch {}
+ 	d = d.replace(/^\/+|\/+$/g, "").replace(/\/.*$/, "");
+-	return /^[a-z0-9.-]+\.[a-z]{2,}$/.test(d) ? d : void 0;
++	const match = /^[a-z0-9.-]+\.[a-z]{2,}(?::([1-9]\d{0,4}))?$/.exec(d);
++	if (!match || (match[1] !== void 0 && Number(match[1]) > 65535)) return void 0;
++	return d;
+ }
+ var PREVIEW_KERNEL_PARAM = "__vv_kernel";
+ function randomToken() {

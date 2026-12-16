@@ -1,0 +1,103 @@
+import { describe, expect, test } from "bun:test"
+import { bump, type BumpHost, type Run } from "./bump.ts"
+
+const PACKAGE = JSON.stringify(
+  { name: "hamur-play", dependencies: { "@hamur/adapter-html": "0.2.0", "@vivari/core": "1.14.0", hamur: "0.2.0" } },
+  null,
+  2,
+)
+
+/** A stand-in for npm, git, gh and bun: each command gets the answer `answers` gives it, and every call is kept. */
+function standIn(answers: (command: string) => Run = () => ({ code: 0, stdout: "" })) {
+  const calls: string[] = []
+  const out: string[] = []
+  const err: string[] = []
+  let written: string | undefined
+  const host: BumpHost = {
+    run: async (command) => {
+      calls.push(command.join(" "))
+      return answers(command.join(" "))
+    },
+    readPackage: async () => PACKAGE,
+    writePackage: async (text) => {
+      written = text
+    },
+    log: (line) => out.push(line),
+    error: (line) => err.push(line),
+  }
+  return { host, calls, out, err, written: () => written }
+}
+
+const npm =
+  (latest: string, adapter: Run = { code: 0, stdout: `${latest}\n` }) =>
+  (command: string): Run =>
+    command === "npm view hamur dist-tags.latest"
+      ? { code: 0, stdout: `${latest}\n` }
+      : command.startsWith("npm view @hamur/adapter-html@")
+        ? adapter
+        : { code: 0, stdout: "" }
+
+describe("bump", () => {
+  test("1. the pinned release is the latest: nothing to do", async () => {
+    const { host, calls, out } = standIn(npm("0.2.0"))
+    expect(await bump(host)).toBe(0)
+    expect(out).toEqual(["hamur 0.2.0 is the latest release; nothing to do"])
+    expect(calls).toEqual(["npm view hamur dist-tags.latest"])
+  })
+
+  test("2. the branch of the latest release is on origin: nothing to do", async () => {
+    const { host, calls, out } = standIn((command) =>
+      command === "git ls-remote --heads origin chore/hamur-0.3.0"
+        ? { code: 0, stdout: "abc123\trefs/heads/chore/hamur-0.3.0\n" }
+        : npm("0.3.0")(command),
+    )
+    expect(await bump(host)).toBe(0)
+    expect(out).toEqual(["chore/hamur-0.3.0 is already open; nothing to do"])
+    expect(calls.some((call) => call.startsWith("git push") || call.startsWith("gh "))).toBe(false)
+  })
+
+  test("3. the adapter of the latest release is not on npm", async () => {
+    for (const adapter of [
+      { code: 0, stdout: "" },
+      { code: 1, stdout: "npm error code E404" },
+    ]) {
+      const { host, err, written } = standIn(npm("0.3.0", adapter))
+      expect(await bump(host)).toBe(1)
+      expect(err).toEqual(["@hamur/adapter-html 0.3.0 is not on npm; hamur and its adapters release together"])
+      expect(written()).toBeUndefined()
+    }
+  })
+
+  test("4. both packages move to the release, the lockfile follows, and a pull request opens", async () => {
+    const { host, calls, written } = standIn(npm("0.3.0"))
+    expect(await bump(host)).toBe(0)
+    expect(JSON.parse(written()!).dependencies).toEqual({
+      "@hamur/adapter-html": "0.3.0",
+      "@vivari/core": "1.14.0",
+      hamur: "0.3.0",
+    })
+    expect(calls.slice(3)).toEqual([
+      "bun install",
+      "git switch --create chore/hamur-0.3.0",
+      "git add package.json bun.lock",
+      "git commit --message chore: run hamur 0.3.0",
+      "git push origin chore/hamur-0.3.0",
+      "gh pr create --base main --head chore/hamur-0.3.0 --title chore: run hamur 0.3.0 --body Runs the playground on hamur 0.3.0: https://github.com/productdevbook/hamur/releases/tag/v0.3.0",
+      "gh workflow run check.yml --ref chore/hamur-0.3.0",
+    ])
+  })
+
+  test("5. the check runs on the branch, since a pull request opened by the workflow's token starts none", async () => {
+    const { host, calls } = standIn(npm("0.3.0"))
+    await bump(host)
+    expect(calls.at(-1)).toBe("gh workflow run check.yml --ref chore/hamur-0.3.0")
+  })
+
+  test("a step that fails stops the run with its output", async () => {
+    const { host, calls } = standIn((command) =>
+      command.startsWith("git push") ? { code: 128, stdout: "permission denied" } : npm("0.3.0")(command),
+    )
+    await expect(bump(host)).rejects.toThrow("git push origin chore/hamur-0.3.0 exited with 128\npermission denied")
+    expect(calls.some((call) => call.startsWith("gh "))).toBe(false)
+  })
+})
