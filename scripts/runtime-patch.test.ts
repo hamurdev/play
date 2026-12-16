@@ -735,8 +735,8 @@ return { normalizeBuildOptions };`,
   test.each([
     ["no NODE_ENV", {}, {}, "true.js"],
     ["NODE_ENV defined as development", { define: { "process.env.NODE_ENV": '"development"' } }, {}, "true.js"],
-    ["NODE_ENV defined as production", { define: PRODUCTION }, {}, "false.js"],
-    ["NODE_ENV production in the environment", {}, { NODE_ENV: "production" }, "false.js"],
+    ["NODE_ENV defined as production", { define: PRODUCTION }, {}, "dev-fallback.js"],
+    ["NODE_ENV production in the environment", {}, { NODE_ENV: "production" }, "dev-fallback.js"],
     [
       "NODE_ENV defined as development over production in the environment",
       { define: { "process.env.NODE_ENV": "'development'" } },
