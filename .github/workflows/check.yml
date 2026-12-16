@@ -42,8 +42,8 @@ jobs:
       - name: Snapshot sizes
         run: ls -l public/base public/deps
       - run: bun test ./tests
-      - name: Keep the browser test's screenshot and log
-        if: failure()
+      - name: Keep the browser test's screenshots and log
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: play-test

@@ -2,7 +2,11 @@ import { describe, expect, test } from "bun:test"
 import { bump, type BumpHost, type Run } from "./bump.ts"
 
 const PACKAGE = JSON.stringify(
-  { name: "hamur-play", dependencies: { "@hamur/adapter-html": "0.2.0", "@vivari/core": "1.14.0", hamur: "0.2.0" } },
+  {
+    name: "hamur-play",
+    dependencies: { "@hamur/adapter-html": "0.2.0", "@vivari/core": "1.14.0", hamur: "0.2.0" },
+    devDependencies: { "@hamur/tailwind": "0.2.0", tailwindcss: "4.3.5" },
+  },
   null,
   2,
 )
@@ -29,13 +33,15 @@ function standIn(answers: (command: string) => Run = () => ({ code: 0, stdout: "
 }
 
 const npm =
-  (latest: string, adapter: Run = { code: 0, stdout: `${latest}\n` }) =>
+  (latest: string, adapter: Run = { code: 0, stdout: `${latest}\n` }, tailwind: Run = adapter) =>
   (command: string): Run =>
     command === "npm view hamur dist-tags.latest"
       ? { code: 0, stdout: `${latest}\n` }
       : command.startsWith("npm view @hamur/adapter-html@")
         ? adapter
-        : { code: 0, stdout: "" }
+        : command.startsWith("npm view @hamur/tailwind@")
+          ? tailwind
+          : { code: 0, stdout: "" }
 
 describe("bump", () => {
   test("1. the pinned release is the latest: nothing to do", async () => {
@@ -68,15 +74,30 @@ describe("bump", () => {
     }
   })
 
-  test("4. both packages move to the release, the lockfile follows, and a pull request opens", async () => {
+  test("3. the Tailwind module of the latest release is not on npm", async () => {
+    for (const tailwind of [
+      { code: 0, stdout: "" },
+      { code: 1, stdout: "npm error code E404" },
+    ]) {
+      const { host, calls, err, written } = standIn(npm("0.3.0", { code: 0, stdout: "0.3.0\n" }, tailwind))
+      expect(await bump(host)).toBe(1)
+      expect(err).toEqual(["@hamur/tailwind 0.3.0 is not on npm; hamur and its modules release together"])
+      expect(written()).toBeUndefined()
+      expect(calls).toContain("npm view @hamur/tailwind@0.3.0 version")
+    }
+  })
+
+  test("4. hamur, its adapter and its module move to the release, the lockfile follows, and a pull request opens", async () => {
     const { host, calls, written } = standIn(npm("0.3.0"))
     expect(await bump(host)).toBe(0)
-    expect(JSON.parse(written()!).dependencies).toEqual({
+    const pkg = JSON.parse(written()!)
+    expect(pkg.dependencies).toEqual({
       "@hamur/adapter-html": "0.3.0",
       "@vivari/core": "1.14.0",
       hamur: "0.3.0",
     })
-    expect(calls.slice(3)).toEqual([
+    expect(pkg.devDependencies).toEqual({ "@hamur/tailwind": "0.3.0", tailwindcss: "4.3.5" })
+    expect(calls.slice(4)).toEqual([
       "bun install",
       "git switch --create chore/hamur-0.3.0",
       "git add package.json bun.lock",

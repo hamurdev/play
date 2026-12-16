@@ -27,8 +27,11 @@ interface FrameTree {
 const COMMAND_TIMEOUT = 30_000
 const MAX_EVENTS = 3000
 const MODIFIERS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 } as const
+const NAMED_KEYS = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 } as const
 
 export type Modifier = keyof typeof MODIFIERS
+export type NamedKey = keyof typeof NAMED_KEYS
+export type ColorScheme = "light" | "dark"
 
 /** One tab of the browser, with every frame and worker it starts attached. */
 export interface Tab {
@@ -42,12 +45,14 @@ export interface Tab {
   frames(): Promise<string[]>
   click(selector: string): Promise<void>
   chord(key: string, modifiers: Modifier[]): Promise<void>
+  /** Presses a key that has no text, on the focused element. */
+  press(key: NamedKey): Promise<void>
   insertText(text: string): Promise<void>
   screenshot(): Promise<Uint8Array>
 }
 
 export interface Chrome {
-  open(width: number, height: number): Promise<Tab>
+  open(width: number, height: number, scheme?: ColorScheme): Promise<Tab>
   close(): Promise<void>
 }
 
@@ -227,7 +232,7 @@ export async function launchChrome(executable: string): Promise<Chrome> {
   }).catch(() => {})
 
   return {
-    async open(width, height) {
+    async open(width, height, scheme = "light") {
       const { targetId } = await send<{ targetId: string }>("Target.createTarget", { url: "about:blank" })
       const { sessionId: page } = await send<{ sessionId: string }>("Target.attachToTarget", {
         targetId,
@@ -236,6 +241,7 @@ export async function launchChrome(executable: string): Promise<Chrome> {
       targets.set(page, { targetId, type: "page", url: "about:blank" })
       await watch(page)
       await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, page)
+      await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] }, page)
 
       const evaluateIn = async <T>(sessionId: string, expression: string, contextId?: number): Promise<T> => {
         const { result, exceptionDetails } = await send(
@@ -315,6 +321,11 @@ export async function launchChrome(executable: string): Promise<Chrome> {
             windowsVirtualKeyCode: upper.charCodeAt(0),
             modifiers: modifiers.reduce((bits, modifier) => bits | MODIFIERS[modifier], 0),
           }
+          await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event }, page)
+          await send("Input.dispatchKeyEvent", { type: "keyUp", ...event }, page)
+        },
+        async press(key) {
+          const event = { key, code: key, windowsVirtualKeyCode: NAMED_KEYS[key] }
           await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event }, page)
           await send("Input.dispatchKeyEvent", { type: "keyUp", ...event }, page)
         },
