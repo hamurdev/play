@@ -431,7 +431,7 @@ const FIELD_PATH = 'document.querySelector("[data-preview-path]").value'
 const FRAME_WIDTH = 'Math.round(document.querySelector("iframe[data-preview]").getBoundingClientRect().width)'
 
 /** The address follows a navigation inside the app, Reload loads the frame again, and Phone narrows it to 390 px. */
-async function previewBar(tab: Tab, previewText: (expression: string) => Promise<string>): Promise<void> {
+async function previewBar(tab: Tab, previewText: (expression: string) => Promise<string | undefined>): Promise<void> {
   await previewText('history.pushState(null, "", "/?from=app"), "pushed"')
   await until("the address did not follow the app's own navigation", async () =>
     (await tab.evaluate<string>(FIELD_PATH)) === "/?from=app" ? true : undefined,
