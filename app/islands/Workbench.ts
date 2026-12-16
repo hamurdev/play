@@ -1,5 +1,5 @@
 import { defineIsland } from "@hamur/adapter-html"
-import { BOOT_STEPS, type BootStep } from "../../shared/boot.ts"
+import { BOOT_STEPS, STEP_LABELS } from "../../shared/boot.ts"
 import { icons } from "../utils/icons.ts"
 import { BUTTON, BUTTON_PRIMARY, ICON_BUTTON, INPUT, SEPARATOR } from "../utils/ui.ts"
 import "../styles/play.css"
@@ -11,14 +11,6 @@ export interface WorkbenchProps {
 
 const escape = (text: string) =>
   text.replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char]!)
-
-const STEP_LABELS: Record<BootStep, string> = {
-  boot: "Runtime",
-  files: "Files",
-  deps: "Packages",
-  dev: "hamur dev",
-  ready: "Ready",
-}
 
 const PANEL = "flex min-h-0 min-w-0 flex-col overflow-hidden"
 const PANEL_HEADER =
@@ -93,6 +85,8 @@ export default defineIsland<WorkbenchProps>({
   <footer aria-live="polite" class="flex min-h-8 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
     <ol class="flex flex-wrap items-center gap-x-4 gap-y-1">${BOOT_STEPS.map((step) => `<li data-step="${step}" class="${STEP}">${STEP_LABELS[step]}</li>`).join("")}</ol>
     <p data-status-error hidden class="font-medium text-destructive"></p>
+    <hamur-button><button type="button" data-retry hidden class="${BUTTON} h-6 px-2 text-xs">Retry</button></hamur-button>
+    <hamur-button><button type="button" data-restart hidden class="${BUTTON} h-6 px-2 text-xs">Restart</button></hamur-button>
     <ul data-status-notes hidden class="flex flex-wrap gap-x-3 gap-y-1"></ul>
     <div data-share-result hidden class="ml-auto flex flex-wrap items-center gap-2">
       <hamur-input class="contents"><input data-share-link readonly aria-label="Share link" class="${INPUT} h-6 w-80 font-mono text-xs"></hamur-input>
@@ -134,14 +128,14 @@ export default defineIsland<WorkbenchProps>({
 </hamur-alert-dialog>
 </hamur-tooltip-provider>`,
   hydrate(el, props) {
-    let stop: (() => void) | undefined
+    let stop: (() => Promise<void>) | undefined
     let gone = false
     void import("../workbench/index.ts").then(({ startWorkbench }) => {
       if (!gone) stop = startWorkbench(el, props)
     })
     return () => {
       gone = true
-      stop?.()
+      void stop?.()
     }
   },
 })

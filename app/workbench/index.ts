@@ -7,14 +7,7 @@ import "@hamur/ui-web/tabs"
 import "@hamur/ui-web/toast"
 import "@hamur/ui-web/tooltip"
 import "@hamur/ui-web/tree"
-import {
-  BOOT_STEPS,
-  bootError,
-  KEEP_CHANGES,
-  otherVersion,
-  unknownFramework,
-  type BootStep,
-} from "../../shared/boot.ts"
+import { BootError, bootError, KEEP_CHANGES, otherVersion, unknownFramework } from "../../shared/boot.ts"
 import { decodeLink, encodeLink, isProjectPath, LinkError, type LinkInput } from "../../shared/link.ts"
 import { hasPreviewOrigin, previewDomain } from "../../shared/preview.ts"
 import { dependenciesChanged, leftOutLine, LONG_LINK, longLinkLine } from "../../shared/project.ts"
@@ -24,6 +17,7 @@ import { icons } from "../utils/icons.ts"
 import { Output } from "../utils/output.ts"
 import { ICON_BUTTON } from "../utils/ui.ts"
 import { createAct, describeError } from "./act.ts"
+import { Boot, Stopped } from "./boot.ts"
 import {
   DRAFTS_OFF,
   draftKey,
@@ -36,16 +30,14 @@ import {
 } from "./drafts.ts"
 import { Project, type ProjectEvents } from "./project.ts"
 import { RuntimeQueue } from "./queue.ts"
-import { BootError, Session } from "./session.ts"
-import { createStore, type PlayState, type StepState } from "./store.ts"
+import { Session } from "./session.ts"
+import { createStore, type PlayState } from "./store.ts"
 import { EditorStates } from "./views/editor.ts"
 
 export interface WorkbenchOptions {
   version: string
   frameworks: string[]
 }
-
-class Stopped extends Error {}
 
 type Valued = HTMLElement & { value: unknown }
 type Tree = Valued & { expanded: unknown[] }
@@ -101,8 +93,13 @@ function iconButton(label: string, name: string, icon: string, run: () => void):
   return tooltip
 }
 
-/** The playground in `root`: boots the runtime, mounts the project, runs hamur dev and wires the editor, preview and Share. */
-export function startWorkbench(root: Element, { version, frameworks }: WorkbenchOptions): () => void {
+/**
+ * The playground in `root`: boots the runtime, mounts the project, runs hamur dev and wires the editor, preview and Share.
+ * The cleanup it returns aborts every listener, timer and boot step, stops hamur dev, then tears the runtime down.
+ */
+export function startWorkbench(root: Element, { version, frameworks }: WorkbenchOptions): () => Promise<void> {
+  const controller = new AbortController()
+  const { signal } = controller
   const find = <T extends Element = HTMLElement>(selector: string) => root.querySelector<T>(selector)!
   const select = find<Valued & { items: { label: string; value: string }[] }>("[data-framework]")
   const tree = find<Tree>("[data-files]")
@@ -116,6 +113,8 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
   const openLink = find<HTMLAnchorElement>("[data-open]")
   const shareButton = find<HTMLButtonElement>("[data-share]")
   const errorLine = find("[data-status-error]")
+  const retryButton = find<HTMLButtonElement>("[data-retry]")
+  const restartButton = find<HTMLButtonElement>("[data-restart]")
   const notes = find("[data-status-notes]")
   const output = new Output(find("[data-output]"))
   const view = createEditor(editor)
@@ -128,6 +127,10 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
   }
 
   const store = createStore()
+  const boot = new Boot({ store, signal, write })
+  const unlessStopped = (error: unknown) => {
+    if (!(error instanceof Stopped)) throw error
+  }
   let session: Session | undefined
   let project: Project | undefined
   let writer: DraftWriter | undefined
@@ -148,8 +151,8 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
     notes.hidden = false
   }
 
-  const renderSteps = ({ boot, error }: PlayState) => {
-    for (const { step: name, state, ms } of boot) {
+  const renderSteps = ({ boot: steps, error, dev }: PlayState) => {
+    for (const { step: name, state, ms } of steps) {
       const item = find(`[data-step="${name}"]`)
       if (state === "waiting") item.removeAttribute("data-state")
       else item.dataset.state = state
@@ -163,39 +166,8 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
     }
     errorLine.textContent = error ?? ""
     errorLine.hidden = error === undefined
-  }
-
-  type StepItem = PlayState["boot"][number]
-
-  const setStep = (name: BootStep, state: StepState, ms?: number) =>
-    store.set({
-      boot: store.get().boot.map((item): StepItem => (item.step === name ? { step: name, state, ms } : item)),
-    })
-
-  const step = async (name: BootStep, work: () => Promise<void>) => {
-    const later = BOOT_STEPS.slice(BOOT_STEPS.indexOf(name))
-    store.set({
-      boot: store
-        .get()
-        .boot.map((item): StepItem =>
-          later.includes(item.step) ? { step: item.step, state: item.step === name ? "running" : "waiting" } : item,
-        ),
-      error: undefined,
-    })
-    const started = performance.now()
-    try {
-      await work()
-    } catch (error) {
-      setStep(name, "failed")
-      store.set({
-        error:
-          error instanceof BootError
-            ? error.message
-            : `${name}: ${error instanceof Error ? error.message : String(error)}`,
-      })
-      throw new Stopped()
-    }
-    setStep(name, "done", Math.round(performance.now() - started))
+    retryButton.hidden = dev.kind !== "ready" || steps.find((item) => item.step === "ready")?.state !== "failed"
+    restartButton.hidden = dev.kind !== "exited"
   }
 
   const editorEvents = {
@@ -329,36 +301,24 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
         await reinstall()
     })
 
-  const startDev = () =>
-    step("dev", async () => {
-      const { ready } = await session!.startDev(write)
-      await ready
-    })
-
   const queue = new RuntimeQueue(async () => {
     await session!.stopDev()
-    await step("deps", () => session!.install(write))
-    await startDev()
+    await boot.step("deps", () => session!.install(write))
+    await boot.startDev()
   })
 
-  let loading: Promise<void> | undefined
-  const loadPreview = () =>
-    (loading ??= step("ready", async () => {
-      const loaded = new Promise<void>((resolve) => frame.addEventListener("load", () => resolve(), { once: true }))
-      showPreview(pathInput.value || "/")
-      await loaded
-    }).finally(() => {
-      loading = undefined
-    }))
+  const loadPreview = () => boot.load(frame, () => showPreview(pathInput.value || "/"))
 
-  const reinstall = async () => {
-    try {
-      await queue.reinstall()
-      await loadPreview()
-    } catch (error) {
-      if (!(error instanceof Stopped)) throw error
-    }
-  }
+  const reinstall = () => queue.reinstall().then(loadPreview).catch(unlessStopped)
+
+  const restart = () =>
+    queue
+      .run(async () => {
+        await session!.stopDev()
+        await boot.startDev()
+      })
+      .then(loadPreview)
+      .catch(unlessStopped)
 
   const treeItem = (entry: Entry, depth: number): HTMLElement => {
     const item = element("hamur-tree-item", "block") as TreeItem
@@ -568,12 +528,15 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
         if (!(error instanceof LinkError)) throw error
         note(error.message)
       }
+      signal.throwIfAborted()
     }
     if (link?.version && link.version !== version) note(otherVersion(link.version, version))
 
     const drafts = await openDrafts()
+    signal.throwIfAborted()
     if (!drafts) note(DRAFTS_OFF)
     const key = await draftKey(framework, link ? location.hash.slice(1) : undefined)
+    signal.throwIfAborted()
     writer = new DraftWriter(
       drafts,
       key,
@@ -581,14 +544,15 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       () => note(DRAFTS_OFF),
     )
 
-    await step("boot", async () => {
+    await boot.step("boot", async () => {
       const domain = previewDomain(location.hostname, location.port)
-      session = await Session.boot(domain)
+      session = await boot.own(Session.boot(domain))
+      signal.throwIfAborted()
       if (!hasPreviewOrigin(session.previewUrl())) throw new BootError(bootError.noPreviewOrigin(domain))
     })
 
-    await step("files", async () => {
-      const response = await fetch(`/base/${framework}.json`)
+    await boot.step("files", async () => {
+      const response = await fetch(`/base/${framework}.json`, { signal })
       if (!response.ok) throw new BootError(bootError.download(framework, response.status))
       const base = (await response.json()) as Record<string, string>
       let draft: DraftRecord | undefined
@@ -599,11 +563,13 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
         } catch {
           note(DRAFTS_OFF)
         }
+      signal.throwIfAborted()
       if (draft && draft.version !== version) note(otherVersion(draft.version, version))
       const start = startProject(base, link, draft)
       if (start.skipped.length)
         note(`Not in the ${framework} base project, so not deleted: ${start.skipped.join(", ")}`)
       await queue.run(() => session!.mount(start.files))
+      signal.throwIfAborted()
       editors.keep(start.unsaved)
       project = new Project(session!, queue, store, base, start.files, projectEvents, start.pinned)
       pathInput.value = start.preview ?? "/"
@@ -619,22 +585,23 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
     for (const part of [tree, tabStrip]) part.inert = false
     enable("[data-new-file], [data-new-folder]")
 
-    await step("deps", async () => {
-      const manifest = await fetch("/deps/index.json")
+    await boot.step("deps", async () => {
+      const manifest = await fetch("/deps/index.json", { signal })
       if (!manifest.ok) throw new BootError(bootError.download(framework, manifest.status))
       const entries = Object.values((await manifest.json()) as Record<string, { asset: string }>)
       const asset = entries.find((entry) => entry.asset === `${framework}.bin`)?.asset ?? `${framework}.bin`
-      const snapshot = await fetch(new URL(asset, manifest.url), { method: "HEAD" })
+      const snapshot = await fetch(new URL(asset, manifest.url), { method: "HEAD", signal })
       if (!snapshot.ok) throw new BootError(bootError.download(framework, snapshot.status))
       await queue.run(() => session!.deps(write))
     })
     const depsStep = find('[data-step="deps"]')
     depsStep.dataset.transformCache = String((await session!.transformCache()).entries)
+    signal.throwIfAborted()
     Object.assign(depsStep, { transformCache: () => session?.transformCache() })
 
     detach = session!.vivari.attachPreview(frame)
     enable("[data-share]")
-    await queue.run(startDev)
+    await queue.run(() => boot.startDev())
     await loadPreview()
   }
 
@@ -647,7 +614,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
 
   let last = store.get()
   const stopStore = store.subscribe((state) => {
-    if (state.boot !== last.boot || state.error !== last.error) renderSteps(state)
+    if (state.boot !== last.boot || state.error !== last.error || state.dev !== last.dev) renderSteps(state)
     if (state.tabs !== last.tabs || state.active !== last.active) {
       renderTabs(state)
       showEditor(state)
@@ -700,6 +667,15 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
       },
     ],
     [narrow, "change", turn],
+    [
+      retryButton,
+      "click",
+      () =>
+        void loadPreview().catch((error: unknown) => {
+          if (!(error instanceof Stopped)) report(error)
+        }),
+    ],
+    [restartButton, "click", () => act("restart", undefined, restart)],
     [shareButton, "click", () => act("share", undefined, share)],
     [find("[data-reset]"), "click", () => act("reset", undefined, reset)],
     [find("[data-new-file]"), "click", () => newFile()],
@@ -714,20 +690,20 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
     ],
     [window, "pagehide", () => writer?.flush()],
   ]
-  for (const [target, type, listener] of listeners) target.addEventListener(type, listener)
+  for (const [target, type, listener] of listeners) target.addEventListener(type, listener, { signal })
 
   run().catch((error: unknown) => {
-    if (error instanceof Stopped) return
+    if (error instanceof Stopped || signal.aborted) return
     store.set({ error: error instanceof Error ? error.message : String(error) })
   })
 
-  return () => {
-    writer?.flush()
-    for (const [target, type, listener] of listeners) target.removeEventListener(type, listener)
+  return async () => {
+    void writer?.close()
+    controller.abort()
     stopStore()
     unwatch?.()
     detach?.()
     view.destroy()
-    session?.teardown()
+    await boot.stop().catch((error: unknown) => console.error("[play] The teardown failed", error))
   }
 }

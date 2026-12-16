@@ -1,15 +1,11 @@
 import { Vivari, VivariError, type FileSystemTree, type VivariProcess } from "@vivari/core"
-import { bootError, DEV_PORT, READY_TIMEOUT_MS } from "../../shared/boot.ts"
+import { BootError, bootError, DEV_PORT } from "../../shared/boot.ts"
 import { isShown } from "../../shared/project.ts"
 import { describeError } from "./act.ts"
+import { DevLife, type DevProcess } from "./boot.ts"
 
 export const APP_DIR = "/home/user/app"
 const TRANSFORM_CACHE_STATS = "/tmp/vivari-transform-cache"
-
-/** A failure the status line shows in place of the step it stopped. */
-export class BootError extends Error {
-  override name = "BootError"
-}
 
 export type Write = (text: string) => void
 
@@ -36,7 +32,7 @@ export interface Runtime {
   mount(files: Record<string, string>): Promise<void>
   deps(write: Write): Promise<void>
   install(write: Write): Promise<void>
-  startDev(write: Write): Promise<{ ready: Promise<string> }>
+  startDev(write: Write): Promise<DevProcess>
   stopDev(): Promise<void>
   read(path: string): Promise<Uint8Array>
   write(path: string, text: string): Promise<void>
@@ -50,7 +46,7 @@ export interface Runtime {
 
 /** The runtime in this tab and the project it runs at `APP_DIR`. */
 export class Session implements Runtime {
-  #dev: VivariProcess | undefined
+  #dev: { process: VivariProcess; life: DevLife } | undefined
 
   private constructor(readonly vivari: Vivari) {}
 
@@ -111,47 +107,46 @@ export class Session implements Runtime {
     if (code !== 0) throw new BootError(bootError.install(code))
   }
 
-  /** Starts `hamur dev`; `ready` resolves when port 3000 answers, and rejects when it exits first or does not answer in time. */
-  async startDev(write: Write): Promise<{ ready: Promise<string> }> {
-    let settle: { resolve(url: string): void; reject(error: BootError): void } | undefined
-    const ready = new Promise<string>((resolve, reject) => {
-      settle = { resolve, reject }
-    })
+  /** Starts `hamur dev`; its state is `ready` once port 3000 answers, and `exited` when it ends without a stop of the page. */
+  async startDev(write: Write): Promise<DevProcess> {
+    const life = new DevLife()
     const stop = this.vivari.on("server-ready", (port, url) => {
-      if (port === DEV_PORT) settle?.resolve(url)
+      if (port === DEV_PORT) life.set({ kind: "ready", url })
     })
-    const timer = setTimeout(() => settle?.reject(new BootError(bootError.devTimeout())), READY_TIMEOUT_MS)
-    ready.then(
-      () => clearTimeout(timer),
-      () => clearTimeout(timer),
-    )
-    ready.finally(stop).catch(() => {})
     write("$ hamur dev\n")
+    let spawned: VivariProcess
     try {
-      this.#dev = await this.vivari.spawn("bun", ["node_modules/hamur/bin/hamur.ts", "dev"], { cwd: APP_DIR })
+      spawned = await this.vivari.spawn("bun", ["node_modules/hamur/bin/hamur.ts", "dev"], { cwd: APP_DIR })
     } catch {
-      settle?.reject(new BootError(bootError.devExited(127)))
-      return { ready }
+      stop()
+      life.set({ kind: "exited", code: 127 })
+      return life
     }
-    pipe("hamur dev", this.#dev, write)
-    const dev = this.#dev
-    dev.exit.then(
-      (code) => {
-        if (this.#dev === dev) settle?.reject(new BootError(bootError.devExited(code)))
-      },
-      (error: unknown) => {
-        if (this.#dev === dev) settle?.reject(new BootError(`hamur dev: ${describeError(error)}`))
-      },
-    )
-    return { ready }
+    const dev = (this.#dev = { process: spawned, life })
+    pipe("hamur dev", spawned, write)
+    spawned.exit
+      .catch((error: unknown) => {
+        const line = `[play] hamur dev: ${describeError(error)}`
+        write(`${line}\n`)
+        console.error(line, error)
+        return 1
+      })
+      .then((code) => {
+        stop()
+        if (this.#dev !== dev) return
+        this.#dev = undefined
+        life.set({ kind: "exited", code })
+      })
+    return life
   }
 
   async stopDev(): Promise<void> {
     const dev = this.#dev
     this.#dev = undefined
     if (!dev) return
-    dev.kill()
-    await dev.exit
+    dev.life.set({ kind: "stopped" })
+    dev.process.kill()
+    await dev.process.exit.catch(() => {})
   }
 
   write(path: string, text: string): Promise<void> {

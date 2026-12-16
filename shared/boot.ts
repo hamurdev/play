@@ -2,9 +2,24 @@ export const BOOT_STEPS = ["boot", "files", "deps", "dev", "ready"] as const
 
 export type BootStep = (typeof BOOT_STEPS)[number]
 
+export const STEP_LABELS: Record<BootStep, string> = {
+  boot: "Runtime",
+  files: "Files",
+  deps: "Packages",
+  dev: "hamur dev",
+  ready: "Ready",
+}
+
 export const DEV_PORT = 3000
 
 export const READY_TIMEOUT_MS = 60_000
+
+export const PREVIEW_LOAD_TIMEOUT_MS = 30_000
+
+/** A failure the status line shows in place of the step it stopped. */
+export class BootError extends Error {
+  override name = "BootError"
+}
 
 /** The texts the status line shows in place of a boot step that failed. */
 export const bootError = {
@@ -18,6 +33,7 @@ export const bootError = {
   devExited: (code: number) => `hamur dev stopped with exit code ${code}; its output is below.`,
   devTimeout: () =>
     `hamur dev did not answer on port ${DEV_PORT} within ${READY_TIMEOUT_MS / 1000} s; its output is below.`,
+  previewTimeout: () => `The preview did not load within ${PREVIEW_LOAD_TIMEOUT_MS / 1000} s; Retry loads it again.`,
 }
 
 export const unknownFramework = (name: string, frameworks: readonly string[]): string =>
