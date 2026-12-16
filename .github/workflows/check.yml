@@ -28,6 +28,7 @@ jobs:
           no-cache: true
       - run: bun install --frozen-lockfile
       - run: bun run check
+        timeout-minutes: 5
       - name: Restore the base projects and package snapshots
         id: snapshots
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

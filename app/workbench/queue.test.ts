@@ -83,10 +83,18 @@ describe("the runtime queue", () => {
     })
     const held = gate()
     const write = queue.run(() => held.opened)
-    const asks = [queue.reinstall(), queue.reinstall()].map((ask) => expect(ask).rejects.toThrow("exit code 1"))
+    const failures = [queue.reinstall(), queue.reinstall()].map((ask) =>
+      ask.then(
+        () => "resolved",
+        (error: Error) => error.message,
+      ),
+    )
     held.open()
     await write
-    await Promise.all(asks)
+    expect(await Promise.all(failures)).toEqual([
+      "bun install failed with exit code 1",
+      "bun install failed with exit code 1",
+    ])
     expect(await queue.run(async () => "next")).toBe("next")
   })
 })
