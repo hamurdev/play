@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { createRouteRules } from "hamur/kit"
+import { createRouteRules, loadHamurConfig } from "hamur/kit"
 import type { PipelineContext } from "hamur/pipeline"
 import { mountStorage, type StorageDriver } from "hamur/server"
-import config from "../hamur.config.ts"
 import { DEVTOOLS_SCRIPT, PREVIEW_HEADERS, isPreviewHost, previewOrigins } from "./preview.ts"
 
 const readOnly = () => Promise.reject(new Error("server/assets is read-only"))
@@ -73,6 +72,8 @@ describe("the preview origins", () => {
     }
   })
 })
+
+const config = await loadHamurConfig({ rootDir: new URL("..", import.meta.url).pathname })
 
 describe("the route rules", () => {
   const rules = createRouteRules(config.routeRules)
