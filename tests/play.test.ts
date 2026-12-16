@@ -861,7 +861,7 @@ async function previewText(tab: Tab, path: string, has: string): Promise<string>
   await tab.press("Enter")
   return until(`the preview did not show "${has}" at ${path}`, async () => {
     const text = await tab.evaluateInFrame<string>(isPreview, 'document.body?.innerText ?? ""')
-    return text.includes(has) ? text : undefined
+    return text?.includes(has) ? text : undefined
   })
 }
 
