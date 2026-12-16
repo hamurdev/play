@@ -3,6 +3,7 @@ import { bootError, DEV_PORT, READY_TIMEOUT_MS } from "../../shared/boot.ts"
 import { isShown } from "../../shared/project.ts"
 
 export const APP_DIR = "/home/user/app"
+const TRANSFORM_CACHE_STATS = "/tmp/vivari-transform-cache"
 
 /** A failure the status line shows in place of the step it stopped. */
 export class BootError extends Error {
@@ -10,6 +11,24 @@ export class BootError extends Error {
 }
 
 export type Write = (text: string) => void
+
+/** What one runtime process found in the transform cache, as the runtime patch reports it. */
+export interface TransformCacheProcess {
+  pid: number
+  argv: string
+  hits: number
+  misses: number
+  writes: number
+  hashMs: number
+  readMs: number
+  writeMs: number
+  transformMs: number
+}
+
+export interface TransformCacheReport {
+  entries: number
+  processes: TransformCacheProcess[]
+}
 
 /** What the workbench asks of the runtime; paths are relative to the project. */
 export interface Runtime {
@@ -67,10 +86,20 @@ export class Session implements Runtime {
     if (status === "missing") await this.install(write)
   }
 
-  /** The entries of the runtime's transform cache in the project's `node_modules`. */
-  async transformCacheEntries(): Promise<number> {
+  /** The entries of the runtime's transform cache in the project's `node_modules`, and each process's counters. */
+  async transformCache(): Promise<TransformCacheReport> {
+    const fs = this.vivari.fs
     const dir = `${APP_DIR}/node_modules/.cache/vivari`
-    return (await this.vivari.fs.exists(dir)) ? (await this.vivari.fs.readdir(dir)).length : 0
+    const entries = (await fs.exists(dir)) ? (await fs.readdir(dir)).length : 0
+    const processes: TransformCacheProcess[] = []
+    if (await fs.exists(TRANSFORM_CACHE_STATS))
+      for (const name of await fs.readdir(TRANSFORM_CACHE_STATS))
+        try {
+          processes.push(
+            JSON.parse(await fs.readFile(`${TRANSFORM_CACHE_STATS}/${name}`, "utf-8")) as TransformCacheProcess,
+          )
+        } catch {}
+    return { entries, processes: processes.sort((a, b) => a.pid - b.pid) }
   }
 
   async install(write: Write): Promise<void> {

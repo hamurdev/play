@@ -389,7 +389,7 @@ describe("the runtime's transform cache", () => {
   type Exports = Record<string, unknown>
   type ModuleSystem = { makeRequire(fromDir: string): (request: string) => Exports }
   const transforms: string[] = []
-  const { createModuleSystem, fnv1a64, transformCacheFile } = new Function(
+  const { createModuleSystem, fnv1a64, transformCacheFile, transformCacheStats } = new Function(
     "BUN_REVISION",
     "bunPluginsActive",
     "bunPluginResolve",
@@ -411,7 +411,7 @@ describe("the runtime's transform cache", () => {
     ]
       .map(region)
       .join("\n")}
-return { createModuleSystem, fnv1a64, transformCacheFile };`,
+return { createModuleSystem, fnv1a64, transformCacheFile, transformCacheStats };`,
   )(
     BUN_REVISION,
     () => false,
@@ -432,6 +432,7 @@ return { createModuleSystem, fnv1a64, transformCacheFile };`,
     createModuleSystem: (host: Record<string, unknown>) => ModuleSystem
     fnv1a64: (text: string) => string
     transformCacheFile: (filename: string, options: unknown, source: string) => string | null
+    transformCacheStats: { hits: number; misses: number; writes: number }
   }
 
   const writes: string[] = []
@@ -523,6 +524,21 @@ return { createModuleSystem, fnv1a64, transformCacheFile };`,
     expect(cached(dir)).toHaveLength(3)
     expect(load(dir, "node_modules/lib/c.cjs")).toEqual({ c: 3 })
     expect(writes).toEqual([])
+  })
+
+  test("the counters say what each load found in the cache", async () => {
+    const dir = await project(LIB)
+    const counted = (work: () => void) => {
+      const { hits, misses, writes } = transformCacheStats
+      work()
+      return {
+        hits: transformCacheStats.hits - hits,
+        misses: transformCacheStats.misses - misses,
+        writes: transformCacheStats.writes - writes,
+      }
+    }
+    expect(counted(() => load(dir, "node_modules/lib/index.js"))).toEqual({ hits: 0, misses: 2, writes: 2 })
+    expect(counted(() => load(dir, "node_modules/lib/index.js"))).toEqual({ hits: 2, misses: 0, writes: 0 })
   })
 
   test("a changed source is a miss", async () => {

@@ -21,7 +21,8 @@ const PAGE = `<!doctype html>
 <script type="module">
 import { Vivari } from "/vivari.js"
 const APP = "/home/user/app"
-const CACHE = APP + "/node_modules/.cache/vivari"
+const CACHES = APP + "/node_modules/.cache"
+const CACHE = CACHES + "/vivari"
 const ANSWER = 'const response = await fetch("http://localhost:3000/"); await response.arrayBuffer(); console.log("GET / " + response.status); process.exit(response.ok ? 0 : 1)'
 const tree = (files) => {
   const top = {}
@@ -39,6 +40,7 @@ const project = async (vivari, framework) => {
   await vivari.fs.mkdir(APP, { recursive: true })
   await vivari.mount(tree(files), { mountPoint: APP })
 }
+const cacheNames = async (vivari) => ((await vivari.fs.exists(CACHES)) ? await vivari.fs.readdir(CACHES) : [])
 const warm = async (vivari) => {
   let stop = () => {}
   const listening = new Promise((resolve) => {
@@ -83,8 +85,11 @@ window.snapshot = async (framework) => {
     for (const name of ${JSON.stringify(LOCKFILES)})
       if (await vivari.fs.exists(\`\${APP}/\${name}\`)) lockfiles[name] = await vivari.fs.readFile(\`\${APP}/\${name}\`, "utf-8")
     const bytesBefore = (await vivari.exportDeps(APP)).snapshot.byteLength
+    const installed = await cacheNames(vivari)
     const warmed = await warm(vivari)
     if (warmed.code !== 0) return warmed
+    for (const name of await cacheNames(vivari))
+      if (name !== "vivari" && !installed.includes(name)) await vivari.fs.rm(\`\${CACHES}/\${name}\`, { recursive: true, force: true })
     const entries = (await vivari.fs.exists(CACHE)) ? (await vivari.fs.readdir(CACHE)).filter((name) => /^[0-9a-f]{16}\\.js$/.test(name)) : []
     let cacheBytes = 0
     for (const name of entries) cacheBytes += (await vivari.fs.stat(\`\${CACHE}/\${name}\`)).size

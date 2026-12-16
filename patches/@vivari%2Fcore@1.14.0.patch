@@ -12,7 +12,7 @@ index 9c5b5275b46879700647d8d50433b6a5429c52cc..d78394bb21506eda88f210a25f0e7823
  function err(s) { process.stderr.write(s + NL); }
  
 diff --git a/dist/assets/process-worker-BUQ7_7sK.js b/dist/assets/process-worker-BUQ7_7sK.js
-index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323fa699204 100644
+index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..dc6e4fc7388d35101b96b43a7cd45737b1fc49f2 100644
 --- a/dist/assets/process-worker-BUQ7_7sK.js
 +++ b/dist/assets/process-worker-BUQ7_7sK.js
 @@ -95869,12 +95869,12 @@ const HMR_RUNTIME = String.raw`(function (defs, cache, load, entry) {
@@ -74,7 +74,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
  		"})();",
  		""
  	].join("\n");
-@@ -97306,23 +97312,49 @@ async function bundleEntry({ entry, entrySpec, config, host, hooks }) {
+@@ -97306,23 +97312,55 @@ async function bundleEntry({ entry, entrySpec, config, host, hooks }) {
  				return null;
  			}
  		}
@@ -112,6 +112,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
 +			kind: cached.kind
 +		};
 +		else {
++			const started = performance.now();
 +			try {
 +				transformed = transformModule(transformInput);
 +			} catch (e) {
@@ -119,15 +120,20 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
 +				modules.delete(id);
 +				return null;
 +			}
-+			if (cacheFile) writeTransformCache(fs, cacheFile, transformed.kind, {
-+				requires: transformed.requires,
-+				dynamic: transformed.dynamic,
-+				exportNames: transformed.exportNames,
-+				starFrom: transformed.starFrom
-+			}, transformed.code);
++			if (cacheFile) {
++				transformCacheStats.transformMs += performance.now() - started;
++				writeTransformCache(fs, cacheFile, transformed.kind, {
++					requires: transformed.requires,
++					dynamic: transformed.dynamic,
++					exportNames: transformed.exportNames,
++					starFrom: transformed.starFrom,
++					bindings: transformed.kind === "esm" ? esmBindingImportSpecs(transformed.preEsm) : null
++				}, transformed.code);
++			}
  		}
  		record.code = transformed.code;
 -		record.preEsm = transformed.preEsm;
++		record.bindings = cached ? cached.meta.bindings : null;
 +		if (cached && cached.kind === "esm") {
 +			let preEsm;
 +			Object.defineProperty(record, "preEsm", {
@@ -138,7 +144,18 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
  		record.dynamic = new Set(transformed.dynamic || []);
  		record.source = source;
  		record.imports = [];
-@@ -98151,6 +98183,7 @@ function requireResolver(resolveFrom) {
+@@ -97405,8 +97443,8 @@ function markCycleBackEdges(entryRecord, modules, config) {
+ 			if (!child) continue;
+ 			const st = state.get(id);
+ 			if (st === 1) {
+-				if (m.preEsm != null) {
+-					bindings = bindings || new Set(esmBindingImportSpecs(m.preEsm));
++				if (m.kind === "esm") {
++					bindings = bindings || new Set(m.bindings || esmBindingImportSpecs(m.preEsm));
+ 					if (bindings.has(spec)) live.add(m);
+ 				}
+ 			} else if (!st) visit(child);
+@@ -98151,6 +98189,7 @@ function requireResolver(resolveFrom) {
  }
  const LIVE_RELOAD_CLIENT = hmrClientLine("/_bun/hmr");
  const UPDATE_CHUNKS_KEPT = 20;
@@ -146,7 +163,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
  function textFrame(text) {
  	const payload = new TextEncoder().encode(text);
  	const n = payload.length;
-@@ -98297,14 +98330,15 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98297,14 +98336,15 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  	const assets = /* @__PURE__ */ new Map();
  	const pages = /* @__PURE__ */ new Map();
  	let staticConfig = null;
@@ -164,7 +181,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
  			socket.write(frame);
  		} catch {}
  	};
-@@ -98342,12 +98376,72 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98342,12 +98382,72 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  		while (updates.length > UPDATE_CHUNKS_KEPT) assets.delete(updates.shift());
  	};
  	const rel = (file) => file.startsWith("/") ? path.relative(cwd, file) : file;
@@ -238,7 +255,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
  			} catch (e) {
  				const message = String(e && e.message || e);
  				console.error("[Bun] " + message);
-@@ -98357,45 +98451,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98357,45 +98457,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  				});
  				continue;
  			}
@@ -285,7 +302,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
  		}
  	}
  	function serveStatic() {
-@@ -98424,11 +98480,14 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98424,11 +98486,14 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  		for (const [file, t] of page.inputs) if (mtime(file) !== t) return false;
  		return true;
  	};
@@ -302,7 +319,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
  		const head = [];
  		const { plugins, define } = serveStatic();
  		const resolveRef = (ref) => ref.startsWith("/") ? path.join(cwd, ref) : path.resolve(dir, ref);
-@@ -98467,7 +98526,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98467,7 +98532,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  			for (const key of Object.keys(result.metafile.inputs)) {
  				if (key.includes(":") && !key.startsWith("/")) continue;
  				const file = path.resolve(cwd, key);
@@ -311,7 +328,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
  			}
  			const js = result.outputs.find((o) => o.kind === "entry-point");
  			const css = result.outputs.find((o) => o.kind === "asset" && o.loader === "css");
-@@ -98525,19 +98584,35 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98525,19 +98590,35 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  			const index = bundle.index;
  			const key = (development ? hmr ? "hmr" : "dev" : "prod") + "\0" + index;
  			let page = pages.get(key);
@@ -356,7 +373,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
  			const drop = () => clients.delete(socket);
  			socket.on("data", (d) => {
  				if (d && d.length && (d[0] & 15) === 8) {
-@@ -98561,7 +98636,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98561,7 +98642,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  				w.close();
  			} catch {}
  			watchers.clear();
@@ -365,13 +382,23 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
  				socket.destroy();
  			} catch {}
  			clients.clear();
-@@ -98574,6 +98649,66 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98574,6 +98655,115 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  	};
  }
  //#endregion
 +//#region ../runtime/transform-cache.js
 +const TRANSFORM_CACHE_DIR = "node_modules/.cache/vivari";
++const TRANSFORM_CACHE_STATS_DIR = "/tmp/vivari-transform-cache";
 +const transformCacheEncoder = new TextEncoder();
++const transformCacheStats = {
++	hits: 0,
++	misses: 0,
++	writes: 0,
++	hashMs: 0,
++	readMs: 0,
++	writeMs: 0,
++	transformMs: 0
++};
 +function fnv1a64(text) {
 +	const bytes = transformCacheEncoder.encode(text);
 +	let h0 = 8997, h1 = 33826, h2 = 40164, h3 = 52210;
@@ -391,10 +418,20 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
 +function transformCacheFile(filename, options, source) {
 +	const at = filename.indexOf("/node_modules/");
 +	if (at < 0) return null;
++	const started = performance.now();
 +	const key = fnv1a64(BUN_REVISION + "\0" + filename + "\0" + JSON.stringify(options === void 0 ? null : options) + "\0" + source);
++	transformCacheStats.hashMs += performance.now() - started;
 +	return filename.slice(0, at) + "/" + TRANSFORM_CACHE_DIR + "/" + key + ".js";
 +}
 +function readTransformCache(fs, file) {
++	const started = performance.now();
++	const entry = parseTransformCache(fs, file);
++	transformCacheStats.readMs += performance.now() - started;
++	if (entry) transformCacheStats.hits++;
++	else transformCacheStats.misses++;
++	return entry;
++}
++function parseTransformCache(fs, file) {
 +	let text;
 +	try {
 +		text = fs.readFileSync(file, "utf8");
@@ -417,22 +454,51 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
 +	};
 +}
 +function writeTransformCache(fs, file, kind, meta, code) {
++	const started = performance.now();
 +	const temp = file + "." + Math.random().toString(36).slice(2) + ".tmp";
 +	try {
 +		fs.mkdirSync(file.slice(0, file.lastIndexOf("/")), { recursive: true });
 +		fs.writeFileSync(temp, "//" + kind + " " + JSON.stringify(meta) + "\n" + code);
 +		fs.renameSync(temp, file);
++		transformCacheStats.writes++;
 +	} catch {
 +		try {
 +			fs.unlinkSync(temp);
 +		} catch {}
 +	}
++	transformCacheStats.writeMs += performance.now() - started;
++}
++function reportTransformCache(fs, process) {
++	let reported = "";
++	const report = () => {
++		const { hits, misses, writes, hashMs, readMs, writeMs, transformMs } = transformCacheStats;
++		if (hits + misses === 0) return;
++		const line = JSON.stringify({
++			pid: process.pid,
++			argv: process.argv.slice(1).join(" "),
++			hits,
++			misses,
++			writes,
++			hashMs: Math.round(hashMs),
++			readMs: Math.round(readMs),
++			writeMs: Math.round(writeMs),
++			transformMs: Math.round(transformMs)
++		});
++		if (line === reported) return;
++		reported = line;
++		try {
++			fs.mkdirSync(TRANSFORM_CACHE_STATS_DIR, { recursive: true });
++			fs.writeFileSync(TRANSFORM_CACHE_STATS_DIR + "/" + process.pid + ".json", line);
++		} catch {}
++	};
++	setInterval(report, 250).unref();
++	process.once("exit", report);
 +}
 +//#endregion
  //#region ../runtime/module.js
  const RealEval = eval;
  function compileWrapper(params, body, filename, wantAsync) {
-@@ -98805,8 +98940,8 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
+@@ -98805,8 +98995,8 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
  		}
  		return null;
  	}
@@ -443,7 +509,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
  			let r;
  			try {
  				r = resolveFilename(spec, fromDir);
-@@ -98981,30 +99116,51 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
+@@ -98981,30 +99171,55 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
  		if (pnpmPatched != null) source = pnpmPatched;
  		const libsqlPatched = maybePatchLibsqlNative(source, filename);
  		if (libsqlPatched != null) source = libsqlPatched;
@@ -476,6 +542,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
 +			isEsm = cached.kind === "esm";
 +			bindings = cached.meta.bindings || [];
 +		} else {
++			const started = performance.now();
 +			const tsCompiled = maybeTranspileTypeScript(source, filename, jsxOptions);
 +			if (tsCompiled != null) source = tsCompiled;
 +			if (instrumented) try {
@@ -495,7 +562,10 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
 +				const rewritten = rewriteCjsDynamicImport(source, filename);
 +				if (rewritten != null) source = rewritten;
 +			}
-+			if (cacheFile) writeTransformCache(fs, cacheFile, isEsm ? "esm" : "cjs", isEsm ? { bindings } : {}, source);
++			if (cacheFile) {
++				transformCacheStats.transformMs += performance.now() - started;
++				writeTransformCache(fs, cacheFile, isEsm ? "esm" : "cjs", isEsm ? { bindings } : {}, source);
++			}
  		}
 -		if (!isEsm) {
 -			const rewritten = rewriteCjsDynamicImport(source, filename);
@@ -513,7 +583,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
  		}
  		const dirname = path.dirname(filename);
  		const require = makeRequire(dirname);
-@@ -99032,8 +99188,8 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
+@@ -99032,8 +99247,8 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
  			try {
  				return wrapper.call(module.exports, module.exports, require, module);
  			} catch (e) {
@@ -524,7 +594,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
  					if (live != null) {
  						let w2;
  						try {
-@@ -112897,8 +113053,8 @@ const rangeHeader = ({ start, end }) => "bytes=" + (start || 0) + "-" + (end ===
+@@ -112897,8 +113112,8 @@ const rangeHeader = ({ start, end }) => "bytes=" + (start || 0) + "-" + (end ===
  //#endregion
  //#region ../runtime/builtins/bun.js
  const HASH_UNSUPPORTED = (name) => `Bun.hash.${name}() is not implemented in the Vivari shim. The other members (wyhash, crc32, adler32, xxHash32/64, murmur32v2/v3, murmur64v2, cityHash32/64) are byte-exact; ${name} is omitted rather than approximated because we have no reference vector to verify a port against.`;
@@ -535,7 +605,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
  function lazySqliteHost(getHost) {
  	return {
  		getEngine: () => getHost().getEngine(),
-@@ -113507,7 +113663,7 @@ function createBunRuntime({ process, Buffer, require, makeCwdRequire, resolveFro
+@@ -113507,7 +113722,7 @@ function createBunRuntime({ process, Buffer, require, makeCwdRequire, resolveFro
  			try {
  				socket.setTimeout(0);
  			} catch {}
@@ -544,7 +614,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
  			return true;
  		};
  		if (!(wsHandlers || fetchHandler) && routes && htmlMode.development && htmlMode.hmr) server.on("upgrade", (req, socket) => {
-@@ -114252,7 +114408,7 @@ function createBunRuntime({ process, Buffer, require, makeCwdRequire, resolveFro
+@@ -114252,7 +114467,7 @@ function createBunRuntime({ process, Buffer, require, makeCwdRequire, resolveFro
  			return process.cwd();
  		},
  		origin: "",
@@ -553,6 +623,14 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e6f9a5999f04ed283ca9a8b51ae29323
  		fetch: makeBunFetch(),
  		jest: () => modules["bun:test"],
  		shrink: () => void 0
+@@ -120715,6 +120930,7 @@ function createRuntime({ ctrl, data, notify, pid = 1, ppid = 0, argv = [], env =
+ 		globals,
+ 		nodeModules
+ 	});
++	reportTransformCache(fs, process);
+ 	globalThis.__ocCheckSyntax = (filename, source) => moduleSystem.checkSyntax(filename, source);
+ 	globalThis.__ocRaiseUncaught = (err, origin) => loop.raiseUncaught(err, origin);
+ 	const vvRootRequire = moduleSystem.makeRequire("/");
 diff --git a/dist/index.js b/dist/index.js
 index af74f6da452106c03c0c15cc00dcf012fa4b3685..598c130ccc3e5fe9f0e244e1a6971dd64566e22b 100644
 --- a/dist/index.js
