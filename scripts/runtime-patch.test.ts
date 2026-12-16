@@ -37,7 +37,7 @@ interface Socket {
 }
 interface HtmlPages {
   serve(bundle: { index: string }, mode: { development: boolean; hmr: boolean }): Promise<Response>
-  addClient(socket: Socket): void
+  addClient(socket: Socket, url?: string): void
   asset(pathname: string): Response | null
   close(): void
 }
@@ -47,14 +47,15 @@ interface HotModule {
 type Runtime = { hot(id: string): HotModule }
 type Def = { deps: Record<string, string>; file: string; dir: string; fn: (...args: unknown[]) => void }
 
-const { HMR_RUNTIME, updateChunk, createHtmlPages } = new Function(
+const { HMR_RUNTIME, HMR_CLIENT_SOURCE, updateChunk, createHtmlPages } = new Function(
   "HMR_BUILD",
   "contentHash",
   `${between("//#region ../runtime/builtins/bun-hmr.js", "//#endregion")}
 ${between("const LIVE_RELOAD_CLIENT", "//#endregion")}
-return { HMR_RUNTIME, updateChunk, createHtmlPages };`,
+return { HMR_RUNTIME, HMR_CLIENT_SOURCE, updateChunk, createHtmlPages };`,
 )(HMR_BUILD, (text: string) => Bun.hash(text).toString(16)) as {
   HMR_RUNTIME: string
+  HMR_CLIENT_SOURCE: string
   updateChunk: (update: { entry: string; defs: string[]; files: string[] }) => string
   createHtmlPages: (host: Record<string, unknown>) => HtmlPages
 }
@@ -219,25 +220,37 @@ describe("the runtime's hot updates", () => {
 })
 
 describe("the runtime's page server", () => {
-  test("a request for a page saved since its build sends the open pages that save's update", async () => {
-    const MAIN = "/app/main.ts"
-    const PAGE = "/app/page.ts"
+  const MAIN = "/app/main.ts"
+  const PAGE = "/app/page.ts"
+  const TICK = "/app/__tick.ts"
+  const index = "/app/index.html"
+  const mode = { development: true, hmr: true }
+  type Message = { type: string; entry?: string; url?: string; files?: string[] }
+
+  /** A page server over in-memory files; `during` runs inside the next build, after it has read the files. */
+  function pageServer() {
     const files = new Map([
       [
-        "/app/index.html",
+        index,
         { text: '<html><head></head><body><script type="module" src="./main.ts"></script></body></html>', mtime: 1 },
       ],
-      [MAIN, { text: 'require("./page.ts");', mtime: 1 }],
+      [MAIN, { text: 'require("./__tick.ts"); require("./page.ts");', mtime: 1 }],
+      [TICK, { text: "/* tick 0 */", mtime: 1 }],
       [PAGE, { text: 'exports.title = "Home";', mtime: 1 }],
     ])
+    const save = (file: string, text: string) => files.set(file, { text, mtime: files.get(file)!.mtime + 1 })
     const watchers: (() => void)[] = []
+    let during = () => {}
     const build = async () => {
-      const defs = [MAIN, PAGE].map((id) => ({ id, file: id, text: define(id, files.get(id)!.text) }))
+      const defs = [MAIN, TICK, PAGE].map((id) => ({ id, file: id, text: define(id, files.get(id)!.text) }))
+      during()
+      during = () => {}
+      await Bun.sleep(1)
       const code = defs.map(({ text }) => text).join("\n")
       return {
         success: true,
         logs: [],
-        metafile: { inputs: { "main.ts": {}, "page.ts": {} } },
+        metafile: { inputs: { "main.ts": {}, "__tick.ts": {}, "page.ts": {} } },
         outputs: [
           {
             kind: "entry-point",
@@ -264,30 +277,104 @@ describe("the runtime's page server", () => {
       loadPlugin: () => undefined,
       warn: () => {},
     })
-    const mode = { development: true, hmr: true }
-    const index = "/app/index.html"
-    await server.serve({ index }, mode)
-    const sent: { type: string; entry?: string; url?: string; files?: string[] }[] = []
-    server.addClient({
-      write: (frame) =>
-        sent.push(
-          JSON.parse(new TextDecoder().decode(frame.subarray(frame[1]! < 126 ? 2 : frame[1] === 126 ? 4 : 10))),
-        ),
-      on() {},
-      end() {},
-      destroy() {},
+    const serve = async () => /src="([^"]+)"/.exec(await (await server.serve({ index }, mode)).text())![1]!
+    const connect = (url?: string) => {
+      const sent: Message[] = []
+      server.addClient(
+        {
+          write: (frame) =>
+            sent.push(
+              JSON.parse(new TextDecoder().decode(frame.subarray(frame[1]! < 126 ? 2 : frame[1] === 126 ? 4 : 10))),
+            ),
+          on() {},
+          end() {},
+          destroy() {},
+        },
+        url,
+      )
+      return sent
+    }
+    const rebuild = async () => {
+      for (const listener of watchers) listener()
+      await Bun.sleep(100)
+    }
+    const update = (...files: string[]) => ({
+      type: "update",
+      entry: MAIN,
+      url: expect.stringMatching(/^\/_bun\/hmr-update\//),
+      files,
     })
+    return { server, save, serve, connect, rebuild, update, inBuild: (fn: () => void) => (during = fn) }
+  }
 
-    files.set(PAGE, { text: 'exports.title = "Edited";', mtime: 2 })
-    await server.serve({ index }, mode)
-    expect(sent).toEqual([
-      { type: "update", entry: MAIN, url: expect.stringMatching(/^\/_bun\/hmr-update\//), files: ["page.ts"] },
-    ])
-    expect(await server.asset(sent[0]!.url!)!.text()).toContain('exports.title = "Edited";')
+  test("a request for a page saved since its build sends the open pages that save's update", async () => {
+    const page = pageServer()
+    await page.serve()
+    const sent = page.connect()
 
-    for (const listener of watchers) listener()
-    await Bun.sleep(100)
+    page.save(PAGE, 'exports.title = "Edited";')
+    await page.serve()
+    expect(sent).toEqual([page.update("page.ts")])
+    expect(await page.server.asset(sent[0]!.url!)!.text()).toContain('exports.title = "Edited";')
+
+    await page.rebuild()
     expect(sent).toHaveLength(1)
-    server.close()
+    page.server.close()
+  })
+
+  test("a file saved while a request builds the page is sent by the next rebuild", async () => {
+    const page = pageServer()
+    const sent = page.connect(`/_bun/hmr?script=${encodeURIComponent(await page.serve())}`)
+
+    page.save(PAGE, 'exports.title = "Edited";')
+    page.inBuild(() => page.save(TICK, "/* tick 1 */"))
+    await page.serve()
+    expect(sent).toEqual([page.update("page.ts")])
+
+    await page.rebuild()
+    expect(sent).toEqual([page.update("page.ts"), page.update("__tick.ts")])
+    page.server.close()
+  })
+
+  test("a socket that opens after a rebuild is sent every module changed since the bundle its page loaded", async () => {
+    const page = pageServer()
+    const script = await page.serve()
+
+    page.save(PAGE, 'exports.title = "Edited";')
+    await page.rebuild()
+    page.save(TICK, "/* tick 1 */")
+    await page.serve()
+    const sent = page.connect(`/_bun/hmr?script=${encodeURIComponent(script)}`)
+    expect(sent).toEqual([page.update("__tick.ts", "page.ts")])
+    expect(await page.server.asset(sent[0]!.url!)!.text()).toContain('exports.title = "Edited";')
+
+    page.save(TICK, "/* tick 2 */")
+    await page.rebuild()
+    expect(sent).toEqual([page.update("__tick.ts", "page.ts"), page.update("__tick.ts")])
+    page.server.close()
+  })
+
+  test("a page's socket names the bundle the page loaded", () => {
+    const scope = globalThis as unknown as Record<string, unknown>
+    const opened: string[] = []
+    const saved = { WebSocket: scope.WebSocket, location: scope.location }
+    scope.WebSocket = class {
+      constructor(url: string) {
+        opened.push(url)
+      }
+    }
+    scope.location = { protocol: "http:", host: "k3f9a2xh--3000-play.hamur.localhost:3000", pathname: "/" }
+    try {
+      new Function(`return ${HMR_CLIENT_SOURCE}`)()(
+        "http://k3f9a2xh--3000-play.hamur.localhost:3000/_bun/client/client-5f2a.js",
+        "/_bun/hmr",
+      )
+    } finally {
+      Object.assign(scope, saved)
+      delete scope.__vvBunLiveReload
+    }
+    expect(opened).toEqual([
+      "ws://k3f9a2xh--3000-play.hamur.localhost:3000/_bun/hmr?script=%2F_bun%2Fclient%2Fclient-5f2a.js",
+    ])
   })
 })
