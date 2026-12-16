@@ -69,7 +69,10 @@ export function gitHubStandIn(repository: Repository, before?: (url: string) => 
     }
     if (url.startsWith(raw)) {
       const data = files[url.slice(raw.length).split("/").map(decodeURIComponent).join("/")]
-      if (data !== undefined) return new Response(data, { headers: CORS })
+      if (data !== undefined)
+        return new Response(typeof data === "string" ? data : new Blob([data as Uint8Array<ArrayBuffer>]), {
+          headers: CORS,
+        })
     }
     return json({ message: "Not Found" }, 404)
   }
