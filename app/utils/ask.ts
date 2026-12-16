@@ -18,18 +18,18 @@ export function ask(
 ): Promise<boolean> {
   const document = dialog.ownerDocument
   return new Promise((resolve) => {
-    let answer = false
     let closed = false
     let button: HTMLButtonElement | null = null
-    const chose = () => {
-      answer = true
-    }
     const changed = (event: Event) => {
-      if ((event as CustomEvent<{ value: boolean }>).detail.value) return
+      const { value, details } = (event as CustomEvent<{ value: boolean; details: { reason: string; event: Event } }>)
+        .detail
+      if (value) return
       closed = true
-      button?.removeEventListener("click", chose)
       dialog.removeEventListener("openchange", changed)
-      resolve(answer)
+      // `open` set as a property holds the dialog open until it is set back; the close press only asks for it.
+      dialog.open = false
+      const target = details.event.target
+      resolve(details.reason === "close-press" && button !== null && target instanceof Node && button.contains(target))
     }
     const fill = async () => {
       // A closed dialog keeps its portal's children out of the document; they come back, in the body, once it opens.
@@ -44,7 +44,6 @@ export function ask(
       document.querySelector("hamur-alert-dialog-description")!.textContent = description
       button.textContent = action
       button.className = destructive ? BUTTON_DESTRUCTIVE : BUTTON_PRIMARY
-      button.addEventListener("click", chose)
     }
     dialog.addEventListener("openchange", changed)
     dialog.open = true
