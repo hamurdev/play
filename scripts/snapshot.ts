@@ -164,7 +164,11 @@ try {
     const basePath = join(baseDir, `${framework}.json`)
     const base = (await Bun.file(basePath).json()) as Record<string, string>
     const files = { ...base, ...made.lockfiles }
-    const sorted = Object.fromEntries(Object.keys(files).sort().map((path) => [path, files[path]!]))
+    const sorted = Object.fromEntries(
+      Object.keys(files)
+        .sort()
+        .map((path) => [path, files[path]!]),
+    )
     await Bun.write(basePath, JSON.stringify(sorted))
     console.log(`base/${framework}.json: with ${Object.keys(made.lockfiles).join(", ") || "no lockfile"}`)
     for (const key of made.keys) manifest[key] = { asset: `${framework}.bin`, bytes: made.bytes }
