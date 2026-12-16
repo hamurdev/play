@@ -35,6 +35,7 @@ async function until<T>(what: string, read: () => Promise<T | undefined>, timeou
 }
 
 const OUTPUT = 'document.querySelector("[data-output]")?.textContent ?? ""'
+const HYDRATED = 'document.readyState === "complete" && typeof history.state?.hamurKey === "string"'
 const STATUS = `[...document.querySelectorAll("[data-step]")]
   .map((step) => step.dataset.step + " " + (step.dataset.state ?? "waiting"))
   .concat(document.querySelector("[data-status-error]")?.hidden === false ? [document.querySelector("[data-status-error]").textContent] : [])
@@ -76,6 +77,8 @@ async function playground(tab: Tab, heading: string): Promise<string> {
   await until("the preview did not show the base project's <h1>", async () =>
     (await previewText('document.querySelector("h1")?.textContent?.trim() ?? ""')) === heading ? true : undefined,
   )
+  // The server's HTML shows the <h1> before the client bundle runs; a save made then reaches no hot-update socket.
+  await until("the preview did not hydrate", () => tab.evaluateInFrame<boolean>(isPreview, HYDRATED))
   await previewText('document.documentElement.dataset.playMark = "kept"')
 
   await tab.click(".cm-content")

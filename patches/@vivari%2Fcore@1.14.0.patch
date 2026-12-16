@@ -12,10 +12,296 @@ index 9c5b5275b46879700647d8d50433b6a5429c52cc..d78394bb21506eda88f210a25f0e7823
  function err(s) { process.stderr.write(s + NL); }
  
 diff --git a/dist/assets/process-worker-BUQ7_7sK.js b/dist/assets/process-worker-BUQ7_7sK.js
-index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e754e157c8f38b30d074fd37a4b6d9404acb05da 100644
+index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f3b24d79948f6dc67382edc0a226486e4009cb54 100644
 --- a/dist/assets/process-worker-BUQ7_7sK.js
 +++ b/dist/assets/process-worker-BUQ7_7sK.js
-@@ -112897,8 +112897,8 @@ const rangeHeader = ({ start, end }) => "bytes=" + (start || 0) + "-" + (end ===
+@@ -95869,12 +95869,12 @@ const HMR_RUNTIME = String.raw`(function (defs, cache, load, entry) {
+     // simply what runs if something asks for it later.
+     changed.forEach(function (id) { if (cache[id]) walk(id, Object.create(null)); });
+ 
++    emit("bun:beforeUpdate");
+     if (reload != null) {
+       emit("bun:beforeFullReload");
+       return Promise.resolve({ reload: reload, updated: [], errors: [] });
+     }
+     var ids = Object.keys(invalid);
+-    if (ids.length) emit("bun:beforeUpdate");
+     return disposeAll(ids).then(function () {
+       changed.forEach(function (id) { defs[id] = next[id]; });
+       var old = Object.create(null);
+@@ -95927,7 +95927,7 @@ const HMR_RUNTIME = String.raw`(function (defs, cache, load, entry) {
+         });
+       }
+       return after.then(function () {
+-        if (ids.length) emit("bun:afterUpdate");
++        emit("bun:afterUpdate");
+         return { reload: null, updated: ids.map(fileOf), errors: errors };
+       });
+     });
+@@ -95960,6 +95960,11 @@ const HMR_RUNTIME = String.raw`(function (defs, cache, load, entry) {
+     },
+   };
+   (g.__vvBunHmr || (g.__vvBunHmr = Object.create(null)))[entry] = api;
++  var hook = Symbol.for("bun:hmr");
++  if (typeof g[hook] !== "function") g[hook] = function (next, id, files) {
++    var rt = g.__vvBunHmr[id];
++    return rt ? rt.update(next, files) : undefined;
++  };
+   return api;
+ })`;
+ const HMR_CLIENT_SOURCE = String.raw`function (scriptUrl, hmrPath) {
+@@ -95980,7 +95985,8 @@ const HMR_CLIENT_SOURCE = String.raw`function (scriptUrl, hmrPath) {
+   };
+   var load = function (url) { return g.__vvBunHmrImport ? g.__vvBunHmrImport(url) : import(url); };
+   var queue = Promise.resolve();
+-  var ws = new WebSocket((location.protocol === "https:" ? "wss:" : "ws:") + "//" + location.host + hmrPath);
++  var own = /\/_bun\/client\/[^\/?#]*/.exec(String(scriptUrl));
++  var ws = new WebSocket((location.protocol === "https:" ? "wss:" : "ws:") + "//" + location.host + hmrPath + (own ? "?script=" + encodeURIComponent(own[0]) : ""));
+   ws.onopen = function () { all("bun:ws:connect"); };
+   ws.onclose = function () { all("bun:ws:disconnect"); };
+   ws.onmessage = function (e) {
+@@ -96024,10 +96030,10 @@ function updateChunk({ entry, defs, files }) {
+ 	return [
+ 		"(function () {",
+ 		"var __vv_next = Object.create(null);",
+-		"function __vv_def(id, deps, file, dir, fn) { __vv_next[id] = { deps: deps, file: file, dir: dir, fn: fn }; }",
++		"function __vv_def(id, deps, file, dir, fn) { __vv_next[id] = { deps: deps, file: file, dir: dir, fn: fn, toString: function () { return String(fn); } }; }",
+ 		...defs,
+-		`var __vv_rt = globalThis.__vvBunHmr && globalThis.__vvBunHmr[${JSON.stringify(entry)}];`,
+-		`if (__vv_rt) __vv_rt.update(__vv_next, ${JSON.stringify(files)});`,
++		"var __vv_hmr = globalThis[Symbol.for(\"bun:hmr\")];",
++		`if (typeof __vv_hmr === "function") __vv_hmr(__vv_next, ${JSON.stringify(entry)}, ${JSON.stringify(files)});`,
+ 		"})();",
+ 		""
+ 	].join("\n");
+@@ -98151,6 +98157,7 @@ function requireResolver(resolveFrom) {
+ }
+ const LIVE_RELOAD_CLIENT = hmrClientLine("/_bun/hmr");
+ const UPDATE_CHUNKS_KEPT = 20;
++const BUILDS_KEPT = 50;
+ function textFrame(text) {
+ 	const payload = new TextEncoder().encode(text);
+ 	const n = payload.length;
+@@ -98297,14 +98304,15 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+ 	const assets = /* @__PURE__ */ new Map();
+ 	const pages = /* @__PURE__ */ new Map();
+ 	let staticConfig = null;
+-	const clients = /* @__PURE__ */ new Set();
++	const clients = /* @__PURE__ */ new Map();
++	const builds = /* @__PURE__ */ new Map();
+ 	const watchers = /* @__PURE__ */ new Map();
+ 	const updates = [];
+ 	let changeTimer = null;
+ 	let rebuilding = Promise.resolve();
+ 	const broadcast = (message) => {
+ 		const frame = textFrame(JSON.stringify(message));
+-		for (const socket of clients) try {
++		for (const socket of clients.keys()) try {
+ 			socket.write(frame);
+ 		} catch {}
+ 	};
+@@ -98342,12 +98350,72 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+ 		while (updates.length > UPDATE_CHUNKS_KEPT) assets.delete(updates.shift());
+ 	};
+ 	const rel = (file) => file.startsWith("/") ? path.relative(cwd, file) : file;
++	const send = (socket, message) => {
++		try {
++			socket.write(textFrame(JSON.stringify(message)));
++		} catch {}
++	};
++	const updateClient = (socket, had, page) => {
++		const now = page.received;
++		if (had.index !== now.index || had.scripts.length !== now.scripts.length || had.scripts.some((s, i) => s.entry !== now.scripts[i].entry)) {
++			send(socket, { type: "reload" });
++			return;
++		}
++		for (let i = 0; i < page.scripts.length; i++) {
++			const after = page.scripts[i];
++			const before = had.scripts[i].defs;
++			const changed = after.list.filter((d) => before.get(d.id) !== d.text);
++			if (!changed.length) continue;
++			const files = changed.map((d) => rel(d.file || d.id));
++			const body = updateChunk({
++				entry: after.entry,
++				defs: changed.map((d) => d.text),
++				files
++			});
++			const url = `/_bun/hmr-update/${contentHash(body)}.js`;
++			if (!assets.has(url)) addUpdate(url, body);
++			send(socket, {
++				type: "update",
++				entry: after.entry,
++				url,
++				files
++			});
++		}
++		if (had.cssUrl && now.cssUrl && had.cssUrl !== now.cssUrl) send(socket, {
++			type: "css",
++			from: had.cssUrl,
++			to: now.cssUrl
++		});
++	};
++	const install = (key, page, next) => {
++		if (page) for (const url of page.urls) if (!next.urls.includes(url)) assets.delete(url);
++		pages.set(key, next);
++		if (!next.hmr) return;
++		next.received = {
++			key,
++			index: next.inputs.get(next.index),
++			cssUrl: next.cssUrl,
++			scripts: next.scripts.map((s) => ({
++				entry: s.entry,
++				defs: s.defs
++			}))
++		};
++		watchInputs(next.inputs);
++		for (const url of next.urls) builds.set(url, next.received);
++		while (builds.size > BUILDS_KEPT) builds.delete(builds.keys().next().value);
++		for (const [socket, had] of clients) {
++			if (had && had.key === key) {
++				updateClient(socket, had, next);
++				clients.set(socket, next.received);
++			} else if (!had && page && page.received) updateClient(socket, page.received, next);
++		}
++	};
+ 	async function rebuildHotPages() {
+ 		for (const [key, page] of [...pages]) {
+ 			if (!page.hmr || fresh(page)) continue;
+ 			let next;
+ 			try {
+-				next = await bundlePage(page.index, true, true);
++				next = await bundlePage(page.index, true, true, page);
+ 			} catch (e) {
+ 				const message = String(e && e.message || e);
+ 				console.error("[Bun] " + message);
+@@ -98357,45 +98425,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+ 				});
+ 				continue;
+ 			}
+-			for (const url of page.urls) if (!next.urls.includes(url)) assets.delete(url);
+-			pages.set(key, next);
+-			watchInputs(next.inputs);
+-			let reload = next.inputs.get(page.index) !== page.inputs.get(page.index) || next.scripts.length !== page.scripts.length;
+-			const sends = [];
+-			for (let i = 0; !reload && i < next.scripts.length; i++) {
+-				const before = page.scripts[i];
+-				const after = next.scripts[i];
+-				if (before.entry !== after.entry) {
+-					reload = true;
+-					break;
+-				}
+-				const changed = after.list.filter((d) => before.defs.get(d.id) !== d.text);
+-				if (!changed.length) continue;
+-				const files = changed.map((d) => rel(d.file || d.id));
+-				const body = updateChunk({
+-					entry: after.entry,
+-					defs: changed.map((d) => d.text),
+-					files
+-				});
+-				const url = `/_bun/hmr-update/${contentHash(body)}.js`;
+-				addUpdate(url, body);
+-				sends.push({
+-					type: "update",
+-					entry: after.entry,
+-					url,
+-					files
+-				});
+-			}
+-			if (reload) {
+-				broadcast({ type: "reload" });
+-				continue;
+-			}
+-			for (const m of sends) broadcast(m);
+-			if (page.cssUrl && next.cssUrl && page.cssUrl !== next.cssUrl) broadcast({
+-				type: "css",
+-				from: page.cssUrl,
+-				to: next.cssUrl
+-			});
++			install(key, page, next);
+ 		}
+ 	}
+ 	function serveStatic() {
+@@ -98424,11 +98454,14 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+ 		for (const [file, t] of page.inputs) if (mtime(file) !== t) return false;
+ 		return true;
+ 	};
+-	async function bundlePage(index, development, hmr) {
++	async function bundlePage(index, development, hmr, previous) {
++		const before = /* @__PURE__ */ new Map();
++		if (previous) for (const file of previous.inputs.keys()) before.set(file, mtime(file));
++		const indexTime = mtime(index);
+ 		const html = fs.readFileSync(index, "utf8");
+ 		const dir = path.dirname(index);
+ 		const { scripts, styles } = scanHtml(html);
+-		const inputs = /* @__PURE__ */ new Map([[index, mtime(index)]]);
++		const inputs = /* @__PURE__ */ new Map([[index, indexTime]]);
+ 		const head = [];
+ 		const { plugins, define } = serveStatic();
+ 		const resolveRef = (ref) => ref.startsWith("/") ? path.join(cwd, ref) : path.resolve(dir, ref);
+@@ -98467,7 +98500,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+ 			for (const key of Object.keys(result.metafile.inputs)) {
+ 				if (key.includes(":") && !key.startsWith("/")) continue;
+ 				const file = path.resolve(cwd, key);
+-				inputs.set(file, mtime(file));
++				inputs.set(file, before.has(file) ? before.get(file) : mtime(file));
+ 			}
+ 			const js = result.outputs.find((o) => o.kind === "entry-point");
+ 			const css = result.outputs.find((o) => o.kind === "asset" && o.loader === "css");
+@@ -98525,19 +98558,35 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+ 			const index = bundle.index;
+ 			const key = (development ? hmr ? "hmr" : "dev" : "prod") + "\0" + index;
+ 			let page = pages.get(key);
+-			if (!page || development && !fresh(page)) {
+-				const next = await bundlePage(index, development, hmr);
+-				if (page) {
+-					for (const url of page.urls) if (!next.urls.includes(url)) assets.delete(url);
+-				}
++			if (development && hmr) {
++				const run = rebuilding.then(async () => {
++					const page = pages.get(key);
++					if (page && fresh(page)) return page;
++					const next = await bundlePage(index, true, true, page);
++					install(key, page, next);
++					return next;
++				});
++				rebuilding = run.catch(() => {});
++				page = await run;
++			} else if (!page || development && !fresh(page)) {
++				const next = await bundlePage(index, development, hmr, page);
++				install(key, page, next);
+ 				page = next;
+-				pages.set(key, page);
+-				if (page.hmr) watchInputs(page.inputs);
+ 			}
+ 			return new Response(page.html, { headers: { "content-type": "text/html;charset=utf-8" } });
+ 		},
+-		addClient(socket) {
+-			clients.add(socket);
++		addClient(socket, url) {
++			let had = null;
++			const script = /[?&]script=([^&#]*)/.exec(String(url || ""));
++			if (script) try {
++				had = builds.get(decodeURIComponent(script[1])) || null;
++			} catch {}
++			clients.set(socket, had);
++			const page = had && pages.get(had.key);
++			if (page && page.received && page.received !== had) {
++				updateClient(socket, had, page);
++				clients.set(socket, page.received);
++			}
+ 			const drop = () => clients.delete(socket);
+ 			socket.on("data", (d) => {
+ 				if (d && d.length && (d[0] & 15) === 8) {
+@@ -98561,7 +98610,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+ 				w.close();
+ 			} catch {}
+ 			watchers.clear();
+-			for (const socket of clients) try {
++			for (const socket of clients.keys()) try {
+ 				socket.destroy();
+ 			} catch {}
+ 			clients.clear();
+@@ -112897,8 +112946,8 @@ const rangeHeader = ({ start, end }) => "bytes=" + (start || 0) + "-" + (end ===
  //#endregion
  //#region ../runtime/builtins/bun.js
  const HASH_UNSUPPORTED = (name) => `Bun.hash.${name}() is not implemented in the Vivari shim. The other members (wyhash, crc32, adler32, xxHash32/64, murmur32v2/v3, murmur64v2, cityHash32/64) are byte-exact; ${name} is omitted rather than approximated because we have no reference vector to verify a port against.`;
@@ -26,7 +312,16 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e754e157c8f38b30d074fd37a4b6d940
  function lazySqliteHost(getHost) {
  	return {
  		getEngine: () => getHost().getEngine(),
-@@ -114252,7 +114252,7 @@ function createBunRuntime({ process, Buffer, require, makeCwdRequire, resolveFro
+@@ -113507,7 +113556,7 @@ function createBunRuntime({ process, Buffer, require, makeCwdRequire, resolveFro
+ 			try {
+ 				socket.setTimeout(0);
+ 			} catch {}
+-			pagesFor().addClient(socket);
++			pagesFor().addClient(socket, req.url);
+ 			return true;
+ 		};
+ 		if (!(wsHandlers || fetchHandler) && routes && htmlMode.development && htmlMode.hmr) server.on("upgrade", (req, socket) => {
+@@ -114252,7 +114301,7 @@ function createBunRuntime({ process, Buffer, require, makeCwdRequire, resolveFro
  			return process.cwd();
  		},
  		origin: "",
