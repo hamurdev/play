@@ -12,10 +12,70 @@ index 9c5b5275b46879700647d8d50433b6a5429c52cc..d78394bb21506eda88f210a25f0e7823
  function err(s) { process.stderr.write(s + NL); }
  
 diff --git a/dist/assets/process-worker-BUQ7_7sK.js b/dist/assets/process-worker-BUQ7_7sK.js
-index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e754e157c8f38b30d074fd37a4b6d9404acb05da 100644
+index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..2aedf875ffa70f2a6ebf7450fa55eb9cf6ed8418 100644
 --- a/dist/assets/process-worker-BUQ7_7sK.js
 +++ b/dist/assets/process-worker-BUQ7_7sK.js
-@@ -112897,8 +112897,8 @@ const rangeHeader = ({ start, end }) => "bytes=" + (start || 0) + "-" + (end ===
+@@ -95869,12 +95869,12 @@ const HMR_RUNTIME = String.raw`(function (defs, cache, load, entry) {
+     // simply what runs if something asks for it later.
+     changed.forEach(function (id) { if (cache[id]) walk(id, Object.create(null)); });
+ 
++    emit("bun:beforeUpdate");
+     if (reload != null) {
+       emit("bun:beforeFullReload");
+       return Promise.resolve({ reload: reload, updated: [], errors: [] });
+     }
+     var ids = Object.keys(invalid);
+-    if (ids.length) emit("bun:beforeUpdate");
+     return disposeAll(ids).then(function () {
+       changed.forEach(function (id) { defs[id] = next[id]; });
+       var old = Object.create(null);
+@@ -95927,7 +95927,7 @@ const HMR_RUNTIME = String.raw`(function (defs, cache, load, entry) {
+         });
+       }
+       return after.then(function () {
+-        if (ids.length) emit("bun:afterUpdate");
++        emit("bun:afterUpdate");
+         return { reload: null, updated: ids.map(fileOf), errors: errors };
+       });
+     });
+@@ -95960,6 +95960,11 @@ const HMR_RUNTIME = String.raw`(function (defs, cache, load, entry) {
+     },
+   };
+   (g.__vvBunHmr || (g.__vvBunHmr = Object.create(null)))[entry] = api;
++  var hook = Symbol.for("bun:hmr");
++  if (typeof g[hook] !== "function") g[hook] = function (next, id, files) {
++    var rt = g.__vvBunHmr[id];
++    return rt ? rt.update(next, files) : undefined;
++  };
+   return api;
+ })`;
+ const HMR_CLIENT_SOURCE = String.raw`function (scriptUrl, hmrPath) {
+@@ -96024,10 +96029,10 @@ function updateChunk({ entry, defs, files }) {
+ 	return [
+ 		"(function () {",
+ 		"var __vv_next = Object.create(null);",
+-		"function __vv_def(id, deps, file, dir, fn) { __vv_next[id] = { deps: deps, file: file, dir: dir, fn: fn }; }",
++		"function __vv_def(id, deps, file, dir, fn) { __vv_next[id] = { deps: deps, file: file, dir: dir, fn: fn, toString: function () { return String(fn); } }; }",
+ 		...defs,
+-		`var __vv_rt = globalThis.__vvBunHmr && globalThis.__vvBunHmr[${JSON.stringify(entry)}];`,
+-		`if (__vv_rt) __vv_rt.update(__vv_next, ${JSON.stringify(files)});`,
++		"var __vv_hmr = globalThis[Symbol.for(\"bun:hmr\")];",
++		`if (typeof __vv_hmr === "function") __vv_hmr(__vv_next, ${JSON.stringify(entry)}, ${JSON.stringify(files)});`,
+ 		"})();",
+ 		""
+ 	].join("\n");
+@@ -98525,6 +98530,10 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+ 			const index = bundle.index;
+ 			const key = (development ? hmr ? "hmr" : "dev" : "prod") + "\0" + index;
+ 			let page = pages.get(key);
++			if (page && page.hmr && !fresh(page)) {
++				await (rebuilding = rebuilding.then(rebuildHotPages, () => {}));
++				page = pages.get(key);
++			}
+ 			if (!page || development && !fresh(page)) {
+ 				const next = await bundlePage(index, development, hmr);
+ 				if (page) {
+@@ -112897,8 +112906,8 @@ const rangeHeader = ({ start, end }) => "bytes=" + (start || 0) + "-" + (end ===
  //#endregion
  //#region ../runtime/builtins/bun.js
  const HASH_UNSUPPORTED = (name) => `Bun.hash.${name}() is not implemented in the Vivari shim. The other members (wyhash, crc32, adler32, xxHash32/64, murmur32v2/v3, murmur64v2, cityHash32/64) are byte-exact; ${name} is omitted rather than approximated because we have no reference vector to verify a port against.`;
@@ -26,7 +86,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..e754e157c8f38b30d074fd37a4b6d940
  function lazySqliteHost(getHost) {
  	return {
  		getEngine: () => getHost().getEngine(),
-@@ -114252,7 +114252,7 @@ function createBunRuntime({ process, Buffer, require, makeCwdRequire, resolveFro
+@@ -114252,7 +114261,7 @@ function createBunRuntime({ process, Buffer, require, makeCwdRequire, resolveFro
  			return process.cwd();
  		},
  		origin: "",
