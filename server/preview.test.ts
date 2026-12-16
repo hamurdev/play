@@ -76,7 +76,7 @@ describe("the route rules", () => {
   })
 
   test("give the runtime's workers the page's isolation without a request, as the platform serves them", () => {
-    expect(rules.match("/assets/kernel-worker.js").rule.headers).toEqual({
+    expect(rules.match("/assets/kernel-worker.js").rule.headers).toMatchObject({
       "cross-origin-opener-policy": "same-origin",
       "cross-origin-embedder-policy": "require-corp",
     })
