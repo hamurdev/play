@@ -1,8 +1,21 @@
 import { describe, expect, test } from "bun:test"
 import { createRouteRules } from "hamur/kit"
 import type { PipelineContext } from "hamur/pipeline"
+import { mountStorage, type StorageDriver } from "hamur/server"
 import config from "../hamur.config.ts"
 import { PREVIEW_HEADERS, isPreviewHost, previewOrigins } from "./preview.ts"
+
+const readOnly = () => Promise.reject(new Error("server/assets is read-only"))
+const file = (key: string) => Bun.file(`${import.meta.dir}/assets/${key.split(":").join("/")}`)
+const assets: StorageDriver = {
+  getItem: async (key) => ((await file(key).exists()) ? file(key).bytes() : undefined),
+  hasItem: (key) => file(key).exists(),
+  getKeys: async () => [...new Bun.Glob("*").scanSync(`${import.meta.dir}/assets`)].sort(),
+  setItem: readOnly,
+  removeItem: readOnly,
+  clear: readOnly,
+}
+mountStorage("assets:server", assets)
 
 const ctx = {} as PipelineContext
 const app = () => Promise.resolve(new Response("the app", { headers: { "content-type": "text/plain" } }))

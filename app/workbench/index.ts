@@ -7,7 +7,7 @@ import "@hamur/ui-web/tabs"
 import "@hamur/ui-web/toast"
 import "@hamur/ui-web/tooltip"
 import "@hamur/ui-web/tree"
-import { BootError, bootError, KEEP_CHANGES, otherVersion, unknownFramework } from "../../shared/boot.ts"
+import { BootError, bootError, KEEP_CHANGES, otherVersion } from "../../shared/boot.ts"
 import { decodeLink, encodeLink, isProjectPath, LinkError, type LinkInput } from "../../shared/link.ts"
 import { hasPreviewOrigin, previewDomain } from "../../shared/preview.ts"
 import { dependenciesChanged, leftOutLine, LONG_LINK, longLinkLine } from "../../shared/project.ts"
@@ -36,7 +36,7 @@ import { EditorStates } from "./views/editor.ts"
 
 export interface WorkbenchOptions {
   version: string
-  frameworks: string[]
+  framework: string
 }
 
 type Valued = HTMLElement & { value: unknown }
@@ -97,11 +97,11 @@ function iconButton(label: string, name: string, icon: string, run: () => void):
  * The playground in `root`: boots the runtime, mounts the project, runs hamur dev and wires the editor, preview and Share.
  * The cleanup it returns aborts every listener, timer and boot step, stops hamur dev, then tears the runtime down.
  */
-export function startWorkbench(root: Element, { version, frameworks }: WorkbenchOptions): () => Promise<void> {
+export function startWorkbench(root: Element, { version, framework }: WorkbenchOptions): () => Promise<void> {
   const controller = new AbortController()
   const { signal } = controller
   const find = <T extends Element = HTMLElement>(selector: string) => root.querySelector<T>(selector)!
-  const select = find<Valued & { items: { label: string; value: string }[] }>("[data-framework]")
+  const select = find<Valued>("[data-framework]")
   const tree = find<Tree>("[data-files]")
   const tabStrip = find<Valued>("[data-tabs]")
   const tabList = tabStrip.querySelector("hamur-tabs-list")!
@@ -136,7 +136,6 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
   let writer: DraftWriter | undefined
   let detach: (() => void) | undefined
   let unwatch: (() => void) | undefined
-  let framework = frameworks[0] ?? "html"
   let shown: string | undefined
   let quiet = false
   const tabParts = new Map<string, TabPart>()
@@ -509,16 +508,9 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
   }
 
   const run = async () => {
-    const asked = new URLSearchParams(location.search).get("framework")
-    if (asked !== null) {
-      if (frameworks.includes(asked)) framework = asked
-      else {
-        note(unknownFramework(asked, frameworks))
-        framework = "html"
-      }
-    }
-    select.items = frameworks.map((name) => ({ label: name, value: name }))
     select.value = framework
+    const baseResponse = fetch(`/base/${framework}.json`, { signal })
+    baseResponse.catch(() => {})
 
     let link: LinkInput | undefined
     if (location.hash.length > 1) {
@@ -552,7 +544,7 @@ export function startWorkbench(root: Element, { version, frameworks }: Workbench
     })
 
     await boot.step("files", async () => {
-      const response = await fetch(`/base/${framework}.json`, { signal })
+      const response = await baseResponse
       if (!response.ok) throw new BootError(bootError.download(framework, response.status))
       const base = (await response.json()) as Record<string, string>
       let draft: DraftRecord | undefined
