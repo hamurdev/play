@@ -21,6 +21,7 @@ const LABELS: Record<string, { label: string; color: string }> = {
   vue: { label: "Vue", color: "#42b883" },
   svelte: { label: "Svelte", color: "#ff3e00" },
   solid: { label: "Solid", color: "#4f88c6" },
+  angular: { label: "Angular", color: "#f0307a" },
 }
 
 const KEYWORD = "#d6a5e8"

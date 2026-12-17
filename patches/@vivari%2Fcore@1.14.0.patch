@@ -12,7 +12,7 @@ index 9c5b5275b46879700647d8d50433b6a5429c52cc..d78394bb21506eda88f210a25f0e7823
  function err(s) { process.stderr.write(s + NL); }
  
 diff --git a/dist/assets/process-worker-BUQ7_7sK.js b/dist/assets/process-worker-BUQ7_7sK.js
-index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d76812733 100644
+index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..07283251b805b6e71677e7286cc39783b825556a 100644
 --- a/dist/assets/process-worker-BUQ7_7sK.js
 +++ b/dist/assets/process-worker-BUQ7_7sK.js
 @@ -77370,7 +77370,7 @@ function importMetaSource(fileUrl, filename) {
@@ -249,17 +249,43 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  			format,
  			entryNaming,
  			assetNaming,
-@@ -97155,7 +97265,8 @@ function transformModule({ source, filename, loader, define, refresh, jsx }) {
+@@ -97090,10 +97200,12 @@ function scanRequireCalls(src) {
+ * it depends on. Returns { code, kind, requires, exportNames, starFrom }.
+ * `kind` is "esm" or "cjs" and decides the factory signature at codegen time.
+ */
++const TEXT_ATTRIBUTE = /\btype["']?\s*:\s*["']text["']/;
+ function transformModule({ source, filename, loader, define, refresh, jsx }) {
+ 	let code = source;
+ 	let exportNames = [];
+ 	let starFrom = [];
++	const texts = [];
+ 	if (loader === "json") {
+ 		let value;
+ 		try {
+@@ -97127,7 +97239,10 @@ function transformModule({ source, filename, loader, define, refresh, jsx }) {
+ 	try {
+ 		const [imports, exports] = parse(code, filename);
+ 		exportNames = exports.map((e) => e.n).filter(Boolean);
+-		for (const imp of imports) if (imp.n && /(^|[\s;}])export\s*\*\s*from/.test(code.slice(imp.ss, imp.s))) starFrom.push(imp.n);
++		for (const imp of imports) {
++			if (imp.n && /(^|[\s;}])export\s*\*\s*from/.test(code.slice(imp.ss, imp.s))) starFrom.push(imp.n);
++			if (imp.n && imp.a > -1 && TEXT_ATTRIBUTE.test(code.slice(imp.a, imp.se))) texts.push(imp.n);
++		}
+ 	} catch {}
+ 	const metaKeys = define ? Object.keys(define).filter((k) => k.startsWith("import.meta.")) : [];
+ 	if (metaKeys.length) {
+@@ -97155,7 +97270,9 @@ function transformModule({ source, filename, loader, define, refresh, jsx }) {
  		dynamic: scanned.dynamic,
  		exportNames,
  		starFrom,
 -		preEsm: kind === "esm" ? preEsm : null
++		texts,
 +		preEsm: kind === "esm" ? preEsm : null,
 +		links: kind === "esm" ? esmLinks(preEsm) : null
  	};
  }
  /**
-@@ -97230,7 +97341,7 @@ async function bundleEntry({ entry, entrySpec, config, host, hooks }) {
+@@ -97230,7 +97347,7 @@ async function bundleEntry({ entry, entrySpec, config, host, hooks }) {
  		}
  		let r;
  		try {
@@ -268,7 +294,44 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  		} catch (e) {
  			error(`Could not resolve ${JSON.stringify(spec)} from ${importer}: ${e && e.message || e}`, { file: importer });
  			return null;
-@@ -97306,23 +97417,58 @@ async function bundleEntry({ entry, entrySpec, config, host, hooks }) {
+@@ -97246,19 +97363,22 @@ async function bundleEntry({ entry, entrySpec, config, host, hooks }) {
+ 		return { id: r.id };
+ 	}
+ 	async function addModule(id, opts) {
+-		if (modules.has(id)) return modules.get(id);
++		/** `import x from "./a.js" with { type: "text" }`: the file's text, a module of its own beside the file's code. */
++		const text = !!(opts && opts.text);
++		const key = text ? id + "?text" : id;
++		if (modules.has(key)) return modules.get(key);
+ 		const virtual = !!(opts && opts.virtual);
+ 		const record = {
+-			id,
++			id: key,
+ 			deps: /* @__PURE__ */ new Map(),
+ 			file: id,
+ 			dir: virtual ? opts.resolveDir || config.root : path.dirname(id)
+ 		};
+-		modules.set(id, record);
+-		const loaded = await hooks.load(id, virtual);
++		modules.set(key, record);
++		const loaded = text ? null : await hooks.load(id, virtual);
+ 		let source;
+ 		let loader;
+-		if (loaded && loaded.loader === "css" || !loaded && !virtual && path.extname(id) === ".css") {
++		if (loaded && loaded.loader === "css" || !loaded && !virtual && !text && path.extname(id) === ".css") {
+ 			try {
+ 				css.push({
+ 					file: id,
+@@ -97292,7 +97412,7 @@ async function bundleEntry({ entry, entrySpec, config, host, hooks }) {
+ 			return null;
+ 		} else {
+ 			const ext = path.extname(id);
+-			loader = LOADER_BY_EXT[ext];
++			loader = text ? "text" : LOADER_BY_EXT[ext];
+ 			if (!loader) {
+ 				error(`No loader for ${JSON.stringify(id)} (extension ${JSON.stringify(ext || "<none>")}). This bundler handles ${Object.keys(LOADER_BY_EXT).join(", ")}; Bun's css/file/wasm/napi/sh loaders are not implemented here, and emitting an empty module for one would silently drop it from the output.`, { file: id });
+ 				modules.delete(id);
+@@ -97306,23 +97426,60 @@ async function bundleEntry({ entry, entrySpec, config, host, hooks }) {
  				return null;
  			}
  		}
@@ -285,7 +348,8 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
 +			jsx: transformInput.jsx,
 +			define: config.define
 +		}, source);
-+		const cached = cacheFile && readTransformCache(fs, cacheFile);
++		const entry = cacheFile && readTransformCache(fs, cacheFile);
++		const cached = entry && !entry.meta.texts && TEXT_ATTRIBUTE.test(source) ? null : entry;
  		let transformed;
 -		try {
 -			transformed = transformModule({
@@ -321,6 +385,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
 +					dynamic: transformed.dynamic,
 +					exportNames: transformed.exportNames,
 +					starFrom: transformed.starFrom,
++					texts: transformed.texts,
 +					bindings: transformed.kind === "esm" ? bindingSpecs(transformed.links) : null,
 +					links: transformed.links
 +				}, transformed.code);
@@ -341,7 +406,19 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  		record.dynamic = new Set(transformed.dynamic || []);
  		record.source = source;
  		record.imports = [];
-@@ -97355,7 +97501,7 @@ async function bundleEntry({ entry, entrySpec, config, host, hooks }) {
+@@ -97332,8 +97489,9 @@ async function bundleEntry({ entry, entrySpec, config, host, hooks }) {
+ 		for (const spec of dedupe(transformed.requires)) {
+ 			const res = await resolveSpec(spec, id, record.dir);
+ 			if (!res || res.external) continue;
+-			if (await addModule(res.id, res)) {
+-				record.deps.set(spec, res.id);
++			const dep = await addModule(res.id, !res.virtual && transformed.texts && transformed.texts.includes(spec) ? { text: true } : res);
++			if (dep) {
++				record.deps.set(spec, dep.id);
+ 				record.imports.push({
+ 					path: res.id,
+ 					original: spec
+@@ -97355,7 +97513,7 @@ async function bundleEntry({ entry, entrySpec, config, host, hooks }) {
  		logs,
  		externals: [...externals]
  	};
@@ -350,7 +427,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  	if (config.hmr) for (const m of modules.values()) {
  		if (m.live || m.preEsm == null) continue;
  		const code = transpileEsmLive(m.preEsm, m.id);
-@@ -97393,7 +97539,8 @@ async function bundleEntry({ entry, entrySpec, config, host, hooks }) {
+@@ -97393,7 +97551,8 @@ async function bundleEntry({ entry, entrySpec, config, host, hooks }) {
  * import target, which evaluates later on its own stack) and recompile every
  * module with a binding import that points back at a module on the stack.
  */
@@ -360,7 +437,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  	const state = /* @__PURE__ */ new Map();
  	const live = /* @__PURE__ */ new Set();
  	const visit = (m) => {
-@@ -97405,8 +97552,8 @@ function markCycleBackEdges(entryRecord, modules, config) {
+@@ -97405,8 +97564,8 @@ function markCycleBackEdges(entryRecord, modules, config) {
  			if (!child) continue;
  			const st = state.get(id);
  			if (st === 1) {
@@ -371,7 +448,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  					if (bindings.has(spec)) live.add(m);
  				}
  			} else if (!st) visit(child);
-@@ -97415,13 +97562,59 @@ function markCycleBackEdges(entryRecord, modules, config) {
+@@ -97415,13 +97574,59 @@ function markCycleBackEdges(entryRecord, modules, config) {
  	};
  	if (entryRecord) visit(entryRecord);
  	for (const m of modules.values()) for (const [spec, id] of m.deps) if (m.dynamic && m.dynamic.has(spec) && !state.get(id) && modules.get(id)) visit(modules.get(id));
@@ -433,7 +510,63 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  }
  function sloppyFactory(params, code) {
  	const body = code.replace(/\\|`|\$\{/g, (c) => "\\" + c);
-@@ -97888,11 +98081,15 @@ var PluginHost = class {
+@@ -97571,6 +97776,9 @@ function __vv_ext(spec) {
+   if (Object.prototype.hasOwnProperty.call(__vv_externals, spec)) return __vv_externals[spec];
+   throw new Error("Vivari bundle: require(" + JSON.stringify(spec) + ") is neither bundled nor external. Bun.build resolves STATIC string specifiers only, so a computed require()/import() is left in the output and fails here.");
+ }
++function __vv_import(req, spec, view) {
++  return typeof document !== "undefined" && /^(?:https?|blob|data):/.test(spec) ? import(spec) : view(req(spec));
++}
+ function __vv_req(id) {
+   var hit = __vv_cache[id];
+   if (hit) return hit.exports;
+@@ -97581,6 +97789,7 @@ function __vv_req(id) {
+     var to = def.deps[spec];
+     return to === undefined ? __vv_ext(spec) : __vv_req(to);
+   };
++  req.__ocLoad = function (spec, view) { return __vv_import(req, spec, view); };
+   req.resolve = function (spec) {
+     var to = def.deps[spec];
+     if (to === undefined) throw new Error("Vivari bundle: require.resolve(" + JSON.stringify(spec) + ") - not bundled.");
+@@ -97597,6 +97806,9 @@ function __vv_ext(spec) {
+   if (Object.prototype.hasOwnProperty.call(__vv_externals, spec)) return __vv_externals[spec];
+   throw new Error("Vivari bundle: require(" + JSON.stringify(spec) + ") is neither bundled nor external. Bun.build resolves STATIC string specifiers only, so a computed require()/import() is left in the output and fails here.");
+ }
++function __vv_import(req, spec, view) {
++  return typeof document !== "undefined" && /^(?:https?|blob|data):/.test(spec) ? import(spec) : view(req(spec));
++}
+ function __vv_load(id, reuse) {
+   var def = __vv_defs[id];
+   if (!def) return __vv_ext(id);
+@@ -97605,6 +97817,7 @@ function __vv_load(id, reuse) {
+     var to = def.deps[spec];
+     return to === undefined ? __vv_ext(spec) : __vv_req(to);
+   };
++  req.__ocLoad = function (spec, view) { return __vv_import(req, spec, view); };
+   req.resolve = function (spec) {
+     var to = def.deps[spec];
+     if (to === undefined) throw new Error("Vivari bundle: require.resolve(" + JSON.stringify(spec) + ") - not bundled.");
+@@ -97668,8 +97881,8 @@ function buildSourceMap({ moduleLines, file, mapDir, path }) {
+ 	for (const { module, line, lines } of moduleLines) {
+ 		if (module.source == null || module.code === "") continue;
+ 		const idx = sources.length;
+-		const virtual = !module.id.startsWith("/");
+-		sources.push(virtual ? module.id : path.relative(mapDir, module.id) || path.basename(module.id));
++		const virtual = !module.file.startsWith("/");
++		sources.push(virtual ? module.file : path.relative(mapDir, module.file) || path.basename(module.file));
+ 		sourcesContent.push(module.source);
+ 		const srcLines = countLines(module.source);
+ 		for (let k = 0; k < lines; k++) byLine[line + k] = [idx, Math.min(k, srcLines - 1)];
+@@ -97699,7 +97912,7 @@ function buildSourceMap({ moduleLines, file, mapDir, path }) {
+ function metaInputs(order, cwd, path) {
+ 	const inputs = {};
+ 	for (const m of order) {
+-		const key = m.id.startsWith("/") ? path.relative(cwd, m.id) : m.id;
++		const key = m.file.startsWith("/") ? path.relative(cwd, m.file) : m.file;
+ 		inputs[key] = {
+ 			bytes: byteLength(m.source || ""),
+ 			imports: (m.imports || []).map((i) => ({
+@@ -97888,11 +98101,15 @@ var PluginHost = class {
  		const { namespace, pathText } = splitNamespace(id, virtual);
  		for (const hook of this.onLoadHooks) {
  			if (!this.matches(hook, pathText, namespace)) continue;
@@ -451,7 +584,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  			if (r && r.contents !== void 0) return {
  				contents: String(r.contents),
  				loader: r.loader || "js"
-@@ -97919,6 +98116,41 @@ function splitNamespace(id, virtual) {
+@@ -97919,6 +98136,41 @@ function splitNamespace(id, virtual) {
  		pathText: id.slice(i + 1)
  	};
  }
@@ -493,7 +626,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  const runtimePlugins = new PluginHost({ sync: true });
  function bunPluginsActive() {
  	return runtimePlugins.active;
-@@ -97980,7 +98212,8 @@ function createBunBuild({ lazy, process, warn, resolveFrom }) {
+@@ -97980,7 +98232,8 @@ function createBunBuild({ lazy, process, warn, resolveFrom }) {
  		const cwd = process.cwd();
  		const { config, warnings } = normalizeBuildOptions(options, {
  			path,
@@ -503,7 +636,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  		});
  		for (const w of warnings) warn(w.key, w.message);
  		const pluginHost = new PluginHost({ sync: false });
-@@ -98151,6 +98384,7 @@ function requireResolver(resolveFrom) {
+@@ -98151,6 +98404,7 @@ function requireResolver(resolveFrom) {
  }
  const LIVE_RELOAD_CLIENT = hmrClientLine("/_bun/hmr");
  const UPDATE_CHUNKS_KEPT = 20;
@@ -511,7 +644,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  function textFrame(text) {
  	const payload = new TextEncoder().encode(text);
  	const n = payload.length;
-@@ -98297,14 +98531,15 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98297,14 +98551,15 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  	const assets = /* @__PURE__ */ new Map();
  	const pages = /* @__PURE__ */ new Map();
  	let staticConfig = null;
@@ -529,7 +662,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  			socket.write(frame);
  		} catch {}
  	};
-@@ -98342,12 +98577,72 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98342,12 +98597,72 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  		while (updates.length > UPDATE_CHUNKS_KEPT) assets.delete(updates.shift());
  	};
  	const rel = (file) => file.startsWith("/") ? path.relative(cwd, file) : file;
@@ -603,7 +736,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  			} catch (e) {
  				const message = String(e && e.message || e);
  				console.error("[Bun] " + message);
-@@ -98357,45 +98652,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98357,45 +98672,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  				});
  				continue;
  			}
@@ -650,7 +783,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  		}
  	}
  	function serveStatic() {
-@@ -98424,11 +98681,14 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98424,11 +98701,14 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  		for (const [file, t] of page.inputs) if (mtime(file) !== t) return false;
  		return true;
  	};
@@ -667,7 +800,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  		const head = [];
  		const { plugins, define } = serveStatic();
  		const resolveRef = (ref) => ref.startsWith("/") ? path.join(cwd, ref) : path.resolve(dir, ref);
-@@ -98467,7 +98727,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98467,7 +98747,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  			for (const key of Object.keys(result.metafile.inputs)) {
  				if (key.includes(":") && !key.startsWith("/")) continue;
  				const file = path.resolve(cwd, key);
@@ -676,7 +809,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  			}
  			const js = result.outputs.find((o) => o.kind === "entry-point");
  			const css = result.outputs.find((o) => o.kind === "asset" && o.loader === "css");
-@@ -98525,19 +98785,35 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98525,19 +98805,35 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  			const index = bundle.index;
  			const key = (development ? hmr ? "hmr" : "dev" : "prod") + "\0" + index;
  			let page = pages.get(key);
@@ -721,7 +854,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  			const drop = () => clients.delete(socket);
  			socket.on("data", (d) => {
  				if (d && d.length && (d[0] & 15) === 8) {
-@@ -98561,7 +98837,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98561,7 +98857,7 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  				w.close();
  			} catch {}
  			watchers.clear();
@@ -730,7 +863,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  				socket.destroy();
  			} catch {}
  			clients.clear();
-@@ -98574,6 +98850,130 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
+@@ -98574,6 +98870,130 @@ function createHtmlPages({ build, fs, path, cwd, bunfig, loadPlugin, warn }) {
  	};
  }
  //#endregion
@@ -861,7 +994,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  //#region ../runtime/module.js
  const RealEval = eval;
  function compileWrapper(params, body, filename, wantAsync) {
-@@ -98685,36 +99085,36 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
+@@ -98685,36 +99105,36 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
  		"import"
  	];
  	const BUN_EXPORT_CONDITIONS = ["bun", ...EXPORT_CONDITIONS];
@@ -908,7 +1041,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  		}
  		for (const target of candidates) {
  			const full = path.join(pkgDir, target);
-@@ -98739,11 +99139,11 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
+@@ -98739,11 +99159,11 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
  			sub: rest.length ? "./" + rest.join("/") : "."
  		};
  	}
@@ -922,7 +1055,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  				if (r) return r;
  			}
  			for (const field of [pkg.main, pkg.module]) {
-@@ -98773,18 +99173,18 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
+@@ -98773,18 +99193,18 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
  		if (typeof Module === "function") Module.globalPaths = globalPaths.slice();
  		return globalPaths;
  	}
@@ -944,7 +1077,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  							if (t) {
  								target = t.replace("*", request.slice(pre.length));
  								break;
-@@ -98795,7 +99195,7 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
+@@ -98795,7 +99215,7 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
  						const full = path.resolve(cur, target);
  						const r = tryExtensions(full) || (isFile(full) ? full : null);
  						if (r) return r;
@@ -953,7 +1086,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  				}
  				break;
  			}
-@@ -98805,8 +99205,8 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
+@@ -98805,8 +99225,8 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
  		}
  		return null;
  	}
@@ -964,7 +1097,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  			let r;
  			try {
  				r = resolveFilename(spec, fromDir);
-@@ -98820,7 +99220,72 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
+@@ -98820,7 +99240,72 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
  		}
  		return false;
  	}
@@ -1038,7 +1171,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  		if (request.startsWith("file:")) request = fromFileUrl(request);
  		if (bunPluginsActive()) {
  			const hooked = bunPluginResolve(request, fromDir);
-@@ -98841,7 +99306,7 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
+@@ -98841,7 +99326,7 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
  			};
  		}
  		if (request[0] === "#") {
@@ -1047,7 +1180,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  			if (r) return {
  				builtin: false,
  				id: r
-@@ -98853,21 +99318,21 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
+@@ -98853,21 +99338,21 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
  		let resolved = null;
  		if (request === "." || request === ".." || request.startsWith("/") || request.startsWith("./") || request.startsWith("../")) {
  			const base = path.resolve(fromDir, request);
@@ -1072,7 +1205,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  				if (resolved) break;
  			}
  		}
-@@ -98895,6 +99360,7 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
+@@ -98895,6 +99380,7 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
  	function makeRequire(fromDir) {
  		const parent = { filename: path.join(fromDir, "__oc_require__") };
  		const require = (request) => Module._load(request, parent, false);
@@ -1080,7 +1213,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  		require.resolve = (request, options) => Module._resolveFilename(request, parent, false, options);
  		require.cache = cache;
  		Object.defineProperty(require, "main", {
-@@ -98981,33 +99447,74 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
+@@ -98981,33 +99467,74 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
  		if (pnpmPatched != null) source = pnpmPatched;
  		const libsqlPatched = maybePatchLibsqlNative(source, filename);
  		if (libsqlPatched != null) source = libsqlPatched;
@@ -1174,7 +1307,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  		let wrapper;
  		let isAsync = false;
  		try {
-@@ -99030,10 +99537,10 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
+@@ -99030,10 +99557,10 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
  		}
  		const runEsm = () => {
  			try {
@@ -1188,7 +1321,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  					if (live != null) {
  						let w2;
  						try {
-@@ -99043,7 +99550,7 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
+@@ -99043,7 +99570,7 @@ function createModuleSystem({ fs, path, builtins, process, globals, nodeModules
  							w2 = compileWrapper(ESM_PARAMS, live, filename, true);
  							isAsync = true;
  						}
@@ -1197,7 +1330,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  					}
  				}
  				throw e;
-@@ -112897,8 +113404,8 @@ const rangeHeader = ({ start, end }) => "bytes=" + (start || 0) + "-" + (end ===
+@@ -112897,8 +113424,8 @@ const rangeHeader = ({ start, end }) => "bytes=" + (start || 0) + "-" + (end ===
  //#endregion
  //#region ../runtime/builtins/bun.js
  const HASH_UNSUPPORTED = (name) => `Bun.hash.${name}() is not implemented in the Vivari shim. The other members (wyhash, crc32, adler32, xxHash32/64, murmur32v2/v3, murmur64v2, cityHash32/64) are byte-exact; ${name} is omitted rather than approximated because we have no reference vector to verify a port against.`;
@@ -1208,7 +1341,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  function lazySqliteHost(getHost) {
  	return {
  		getEngine: () => getHost().getEngine(),
-@@ -113507,7 +114014,7 @@ function createBunRuntime({ process, Buffer, require, makeCwdRequire, resolveFro
+@@ -113507,7 +114034,7 @@ function createBunRuntime({ process, Buffer, require, makeCwdRequire, resolveFro
  			try {
  				socket.setTimeout(0);
  			} catch {}
@@ -1217,7 +1350,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  			return true;
  		};
  		if (!(wsHandlers || fetchHandler) && routes && htmlMode.development && htmlMode.hmr) server.on("upgrade", (req, socket) => {
-@@ -114252,7 +114759,7 @@ function createBunRuntime({ process, Buffer, require, makeCwdRequire, resolveFro
+@@ -114252,7 +114779,7 @@ function createBunRuntime({ process, Buffer, require, makeCwdRequire, resolveFro
  			return process.cwd();
  		},
  		origin: "",
@@ -1226,7 +1359,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  		fetch: makeBunFetch(),
  		jest: () => modules["bun:test"],
  		shrink: () => void 0
-@@ -120715,6 +121222,7 @@ function createRuntime({ ctrl, data, notify, pid = 1, ppid = 0, argv = [], env =
+@@ -120715,6 +121242,7 @@ function createRuntime({ ctrl, data, notify, pid = 1, ppid = 0, argv = [], env =
  		globals,
  		nodeModules
  	});
@@ -1234,7 +1367,7 @@ index 42504cbb3bf3416e4f88497314cf2aa0a826bc34..f595f73ae89bf36aa38788d63cfcd28d
  	globalThis.__ocCheckSyntax = (filename, source) => moduleSystem.checkSyntax(filename, source);
  	globalThis.__ocRaiseUncaught = (err, origin) => loop.raiseUncaught(err, origin);
  	const vvRootRequire = moduleSystem.makeRequire("/");
-@@ -120777,7 +121285,7 @@ function createRuntime({ ctrl, data, notify, pid = 1, ppid = 0, argv = [], env =
+@@ -120777,7 +121305,7 @@ function createRuntime({ ctrl, data, notify, pid = 1, ppid = 0, argv = [], env =
  		Buffer,
  		require: vvRootRequire,
  		makeCwdRequire: () => moduleSystem.makeRequire(process.cwd() || cwd || "/"),
