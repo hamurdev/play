@@ -11,6 +11,7 @@ const EDITS: Record<string, string> = {
   tsx: `export default function Home() { return <h1>${EDITED}</h1> }`,
   vue: `<template><h1>${EDITED}</h1></template>`,
   svelte: `<h1>${EDITED}</h1>`,
+  ts: `import { Component } from "@angular/core"; @Component({ template: "<h1>${EDITED}</h1>" }) export default class Home {}`,
 }
 const RESULTS = `${import.meta.dir}/../test-results`
 const READY = 'document.querySelector(\'[data-step="ready"]\')?.dataset.state === "done"'
