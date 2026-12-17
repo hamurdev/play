@@ -13,6 +13,8 @@ const EDITS: Record<string, string> = {
   svelte: `<h1>${EDITED}</h1>`,
   ts: `import { Component } from "@angular/core"; @Component({ template: "<h1>${EDITED}</h1>" }) export default class Home {}`,
 }
+/** `hamur dev` reloads the page for an edit of an Angular component's class file; only a `templateUrl` or `styleUrl` file updates in place. */
+const RELOADS = new Set<string>(["angular"])
 const RESULTS = `${import.meta.dir}/../test-results`
 const READY = 'document.querySelector(\'[data-step="ready"]\')?.dataset.state === "done"'
 const OUTPUT = 'document.querySelector("[data-output]")?.textContent ?? ""'
@@ -65,7 +67,7 @@ async function report(tab: Tab, framework: string, error: unknown): Promise<void
 
 for (const framework of FRAMEWORKS.filter((name) => name !== "html"))
   test.skipIf(!executable)(
-    `the ${framework} base project boots, renders its page and shows a saved edit without reloading the preview`,
+    `the ${framework} base project boots, renders its page and shows a saved edit ${RELOADS.has(framework) ? "after a reload of" : "without reloading"} the preview`,
     async () => {
       const base = (await Bun.file(`${import.meta.dir}/../public/base/${framework}.json`).json()) as Record<
         string,
@@ -104,7 +106,9 @@ for (const framework of FRAMEWORKS.filter((name) => name !== "html"))
         console.log(
           `${framework}: ${await tab.evaluate<string>(STEPS)}; the edit shown ${Math.round(performance.now() - saved)} ms after the save`,
         )
-        expect(await previewText("document.documentElement.dataset.playMark")).toBe("kept")
+        expect(await previewText("document.documentElement.dataset.playMark ?? 'reloaded'")).toBe(
+          RELOADS.has(framework) ? "reloaded" : "kept",
+        )
 
         const output = await tab.evaluate<string>(OUTPUT)
         expect(output).not.toContain("Refused")
