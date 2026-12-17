@@ -13,6 +13,8 @@ const treeModule = new Bun.Transpiler({ loader: "ts" }).transformSync(
   await Bun.file(join(root, "shared", "tree.ts")).text(),
 )
 
+const MAX_ASSET = 25 * 1024 * 1024
+
 const ISOLATION = {
   "cross-origin-opener-policy": "same-origin",
   "cross-origin-embedder-policy": "require-corp",
@@ -28,6 +30,7 @@ const APP = "/home/user/app"
 const CACHES = APP + "/node_modules/.cache"
 const CACHE = CACHES + "/vivari"
 const ANSWER = 'const response = await fetch("http://localhost:3000/"); await response.arrayBuffer(); console.log("GET / " + response.status); process.exit(response.ok ? 0 : 1)'
+const DROP_MAPS = 'import { readdirSync, rmSync } from "node:fs"; const walk = (dir) => { for (const entry of readdirSync(dir, { withFileTypes: true })) { const path = dir + "/" + entry.name; if (entry.isDirectory()) walk(path); else if (/\\\\.(?:[cm]?js|ts|css)\\\\.map$/.test(entry.name)) rmSync(path) } }; walk("node_modules")'
 const project = async (vivari, framework) => {
   const files = await (await fetch(\`/base/\${framework}.json\`)).json()
   await vivari.fs.rm(APP, { recursive: true, force: true })
@@ -80,6 +83,11 @@ window.snapshot = async (framework) => {
     for (const name of ${JSON.stringify(LOCKFILES)})
       if (await vivari.fs.exists(\`\${APP}/\${name}\`)) lockfiles[name] = await vivari.fs.readFile(\`\${APP}/\${name}\`, "utf-8")
     const bytesBefore = (await vivari.exportDeps(APP)).snapshot.byteLength
+    // Nothing here reads a package's source maps, and a static file of the platform holds at most 25 MiB.
+    await vivari.fs.writeFile("/home/user/drop-maps.mjs", DROP_MAPS)
+    const dropped = await vivari.spawn("bun", ["/home/user/drop-maps.mjs"], { cwd: APP })
+    const [dropOutput, dropCode] = await Promise.all([dropped.output.text(), dropped.exit])
+    if (dropCode !== 0) return { code: dropCode, output: "dropping the source maps failed\\n" + dropOutput }
     const installed = await cacheNames(vivari)
     const warmed = await warm(vivari)
     if (warmed.code !== 0) return warmed
@@ -217,6 +225,8 @@ try {
   const manifest: Record<string, { asset: string; bytes: number }> = {}
   for (const framework of FRAMEWORKS) {
     const made = await view.evaluate<Snapshot>(`snapshot(${JSON.stringify(framework)})`)
+    if ((made.bytes ?? 0) > MAX_ASSET)
+      fail(`deps/${framework}.bin is ${made.bytes} bytes; a static file of the platform holds at most ${MAX_ASSET}`)
     if (made.code !== 0 || !made.keys || made.bytes === undefined || !made.lockfiles)
       fail(`the ${framework} base project's dependency snapshot failed with ${made.code}\n${made.output}`)
     if (made.hamur !== pinned)
