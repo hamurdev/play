@@ -951,6 +951,24 @@ return { createBunBuild, transformCacheStats };`,
     }
   })
 
+  test("a Response of a build's output sends its code", async () => {
+    const dir = await project({ "entry.js": "export const seen = 1;" })
+    const system = moduleSystem(dir)
+    const { build } = createBunBuild({
+      lazy: (name: string) => (name === "path" ? nodePath : nodeFs),
+      process: { cwd: () => dir },
+      warn: () => {},
+      resolveFrom: (spec: string, fromDir: string, conditions?: string[]) =>
+        system.resolveFilename(spec, fromDir, conditions),
+    })
+    const output = (await build({ entrypoints: [join(dir, "entry.js")] })).outputs[0]!
+    expect(output).toBeInstanceOf(Blob)
+    const response = new Response(output as unknown as Blob)
+    expect(response.headers.get("content-type")).toBe("text/javascript;charset=utf-8")
+    expect(await response.text()).toBe(await output.text())
+    expect(await output.text()).toContain("seen")
+  })
+
   test("a file imported as text and as code is two modules", async () => {
     const script = "export const value = 1;\n"
     const dir = await project({
