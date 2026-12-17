@@ -20,6 +20,8 @@ const WITH_HAMUR = [
   { name: "@hamur/adapter-html", field: "dependencies", kind: "adapters" },
   { name: "@hamur/tailwind", field: "devDependencies", kind: "modules" },
   { name: "@hamur/icon", field: "dependencies", kind: "modules" },
+  { name: "@hamur/seo", field: "dependencies", kind: "modules" },
+  { name: "@hamur/fonts", field: "devDependencies", kind: "modules" },
 ] as const
 
 /** What `bump` requires on npm at the new release: each base project's adapter, then what `package.json` lists. */

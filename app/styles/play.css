@@ -4,6 +4,11 @@
 /* public/base/*.json holds the base projects' text, whose words are not class names. */
 @source not "../../public";
 
+@theme {
+  --font-sans: Inter, sans-serif;
+  --font-mono: "Paper Mono", monospace;
+}
+
 :root {
   color-scheme: light dark;
   --tok-keyword: oklch(0.5 0.2 330);
@@ -88,7 +93,7 @@
 }
 
 .cm-editor .cm-scroller {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.6;
 }

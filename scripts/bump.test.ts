@@ -5,8 +5,14 @@ import { bump, type BumpHost, type Run } from "./bump.ts"
 const PACKAGE = JSON.stringify(
   {
     name: "hamur-play",
-    dependencies: { "@hamur/adapter-html": "0.2.0", "@hamur/icon": "0.2.0", "@vivari/core": "1.14.0", hamur: "0.2.0" },
-    devDependencies: { "@hamur/tailwind": "0.2.0", tailwindcss: "4.3.5" },
+    dependencies: {
+      "@hamur/adapter-html": "0.2.0",
+      "@hamur/icon": "0.2.0",
+      "@hamur/seo": "0.2.0",
+      "@vivari/core": "1.14.0",
+      hamur: "0.2.0",
+    },
+    devDependencies: { "@hamur/fonts": "0.2.0", "@hamur/tailwind": "0.2.0", tailwindcss: "4.3.5" },
   },
   null,
   2,
@@ -44,7 +50,9 @@ const npm =
           ? tailwind
           : command.startsWith("npm view @hamur/icon@")
             ? icon
-            : { code: 0, stdout: "" }
+            : /^npm view @hamur\/(?:seo|fonts)@/.test(command)
+              ? { code: 0, stdout: `${latest}\n` }
+              : { code: 0, stdout: "" }
 
 describe("bump", () => {
   test("1. the pinned release is the latest: nothing to do", async () => {
@@ -123,10 +131,15 @@ describe("bump", () => {
     expect(pkg.dependencies).toEqual({
       "@hamur/adapter-html": "0.3.0",
       "@hamur/icon": "0.3.0",
+      "@hamur/seo": "0.3.0",
       "@vivari/core": "1.14.0",
       hamur: "0.3.0",
     })
-    expect(pkg.devDependencies).toEqual({ "@hamur/tailwind": "0.3.0", tailwindcss: "4.3.5" })
+    expect(pkg.devDependencies).toEqual({
+      "@hamur/fonts": "0.3.0",
+      "@hamur/tailwind": "0.3.0",
+      tailwindcss: "4.3.5",
+    })
     for (const framework of FRAMEWORKS) expect(calls).toContain(`npm view @hamur/adapter-${framework}@0.3.0 version`)
     expect(calls.slice(calls.indexOf("bun install"))).toEqual([
       "bun install",

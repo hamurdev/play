@@ -4,6 +4,7 @@ import { LAYOUT_KEY } from "../app/workbench/layout.ts"
 import type { TransformCacheReport } from "../app/workbench/session.ts"
 import { GITHUB_API, importError } from "../shared/github.ts"
 import { isShown } from "../shared/project.ts"
+import { DESCRIPTION } from "../shared/site.ts"
 import { findChrome, launchChrome, type Chrome, type ColorScheme, type Tab } from "./chrome.ts"
 import { GITHUB_ORIGINS, gitHubStandIn, rateLimited, type Repository, type StandIn } from "./github.ts"
 
@@ -697,6 +698,58 @@ test("the server renders the asked framework, the pinned hamur and the base proj
   expect(
     links.filter((link) => link.includes('rel="preload"') && link.includes('href="/base/html.json"')),
   ).toHaveLength(1)
+})
+
+const SITE = "https://play.hamur.dev"
+const metaOf = (html: string, name: string) =>
+  new RegExp(`<meta (?:name|property)="${name}" content="([^"]*)"`).exec(html)?.[1]
+
+test("the playground's page has its canonical link, share image, icons, fonts and schema.org graph", async () => {
+  const response = await fetch(url("/?framework=vue"))
+  const html = await response.text()
+  expect(response.headers.get("x-robots-tag")).toBeNull()
+  expect(html).toContain('<html lang="en"')
+  expect(/<title[^>]*>([^<]*)<\/title>/.exec(html)?.[1]).toBe("Run a Hamur app in your browser · Hamur Playground")
+  expect(html).toContain(`<link rel="canonical" href="${SITE}/"`)
+  expect(html.match(/<h1\b/g)).toHaveLength(1)
+  expect(metaOf(html, "description")).toBe(DESCRIPTION)
+  expect(metaOf(html, "og:description")).toBe(DESCRIPTION)
+  expect(metaOf(html, "og:url")).toBe(`${SITE}/`)
+  expect(metaOf(html, "og:site_name")).toBe("Hamur Playground")
+  expect(metaOf(html, "twitter:card")).toBe("summary_large_image")
+  expect([metaOf(html, "og:image:width"), metaOf(html, "og:image:height")]).toEqual(["1200", "630"])
+
+  const image = metaOf(html, "og:image")!
+  expect(image).toStartWith(`${SITE}/`)
+  const links = html.match(/<link [^>]*>/g) ?? []
+  const hrefs = (has: string) =>
+    links.filter((link) => link.includes(has)).map((link) => /href="([^"]*)"/.exec(link)![1]!)
+  const icons = [...hrefs('rel="icon"'), ...hrefs('rel="apple-touch-icon"')]
+  const fonts = hrefs('as="font"')
+  expect(icons).toHaveLength(2)
+  expect(fonts.length).toBeGreaterThanOrEqual(2)
+  const [manifest] = hrefs('rel="manifest"')
+  const { icons: installed } = (await (await fetch(url(manifest!))).json()) as { icons: { src: string }[] }
+  for (const path of [new URL(image).pathname, ...icons, ...fonts, ...installed.map(({ src }) => src)])
+    expect([path, (await fetch(url(path))).status]).toEqual([path, 200])
+
+  const graph = /<script type="application\/ld\+json"[^>]*>(.*?)<\/script>/s.exec(html)![1]!
+  const types = (JSON.parse(graph) as { "@graph": { "@type": string }[] })["@graph"].map((node) => node["@type"])
+  for (const type of ["WebSite", "Organization", "WebPage", "SoftwareApplication"]) expect(types).toContain(type)
+})
+
+test("search lists the playground and none of the imports, whose links still show a share image", async () => {
+  const robots = await (await fetch(url("/robots.txt"))).text()
+  expect(robots).toContain(`Sitemap: ${SITE}/sitemap.xml`)
+  expect(robots).not.toContain("Disallow: /")
+  const sitemap = await (await fetch(url("/sitemap.xml"))).text()
+  expect([...sitemap.matchAll(/<loc>([^<]*)<\/loc>/g)].map(([, loc]) => loc)).toEqual([`${SITE}/`])
+
+  const response = await fetch(url("/github/productdevbook/hamur/examples/html-basic"))
+  const html = await response.text()
+  expect(response.headers.get("x-robots-tag")).toContain("noindex")
+  expect(metaOf(html, "og:title")).toContain("productdevbook/hamur")
+  expect(metaOf(html, "og:image")).toStartWith(`${SITE}/`)
 })
 
 for (const scheme of ["light", "dark"] as const)
