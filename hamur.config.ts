@@ -8,11 +8,10 @@ const ISOLATED = {
   "cross-origin-embedder-policy": "require-corp",
 }
 
-export default defineConfig({
+export default defineConfig(() => ({
   framework: "html",
   islands: true,
-  modules: [tailwind, icon],
-  icon: { serverBundle: { collections: ["lucide"] } },
+  use: [tailwind(), icon({ serverBundle: { collections: ["lucide"] } })],
   routeRules: {
     // A preview origin is framed by the page and sets its own headers in server/preview.ts.
     "/**": [
@@ -35,4 +34,4 @@ export default defineConfig({
       }
     },
   },
-})
+}))

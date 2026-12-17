@@ -145,6 +145,19 @@ describe("bump", () => {
     expect(calls.at(-1)).toBe("gh workflow run check.yml --ref chore/hamur-0.3.0")
   })
 
+  test("a release that does not install names its release notes and opens nothing", async () => {
+    const postinstall =
+      'error: defineConfig takes a function: defineConfig(() => ({ … }))\nerror: postinstall script from "hamur-play" exited with 1'
+    const { host, calls, err } = standIn((command) =>
+      command === "bun install" ? { code: 1, stdout: postinstall } : npm("0.3.0")(command),
+    )
+    expect(await bump(host)).toBe(1)
+    expect(err).toEqual([
+      `hamur 0.3.0 does not install in the playground (bun install exited with 1); apply the breaking changes of its release notes by hand on chore/hamur-0.3.0: https://github.com/productdevbook/hamur/releases/tag/v0.3.0\n${postinstall}`,
+    ])
+    expect(calls.at(-1)).toBe("bun install")
+  })
+
   test("a step that fails stops the run with its output", async () => {
     const { host, calls } = standIn((command) =>
       command.startsWith("git push") ? { code: 128, stdout: "permission denied" } : npm("0.3.0")(command),
