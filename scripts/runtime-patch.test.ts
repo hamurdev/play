@@ -386,16 +386,19 @@ describe("the runtime's page server", () => {
 const BUN_REVISION = /const BUN_REVISION = "([^"]+)";/.exec(worker)![1]!
 const region = (name: string) => between(`//#region ${name}\n`, "//#endregion")
 type Exports = Record<string, unknown>
+type PluginBuild = {
+  onLoad(
+    constraints: { filter: RegExp },
+    load: (args: { path: string }) => Promise<{ contents: string; loader: string }>,
+  ): void
+}
 type ModuleSystem = {
   makeRequire(fromDir: string): (request: string) => Exports
   resolveFilename(request: string, fromDir: string, conditions?: string[]): { builtin: boolean; id: string }
 }
 const transforms: string[] = []
-const { createModuleSystem, fnv1a64, transformCacheFile, transformCacheStats } = new Function(
+const { createModuleSystem, fnv1a64, runtimePlugins, transformCacheFile, transformCacheStats } = new Function(
   "BUN_REVISION",
-  "bunPluginsActive",
-  "bunPluginResolve",
-  "bunPluginLoad",
   "findTsconfigCompilerOptions",
   "jsxOptionsFromTsconfig",
   "nativeAddonError",
@@ -413,12 +416,10 @@ const { createModuleSystem, fnv1a64, transformCacheFile, transformCacheStats } =
   ]
     .map(region)
     .join("\n")}
-return { createModuleSystem, fnv1a64, transformCacheFile, transformCacheStats };`,
+${between("var PluginHost = class", "/**\n* Build the `Bun.build`")}
+return { createModuleSystem, fnv1a64, runtimePlugins, transformCacheFile, transformCacheStats };`,
 )(
   BUN_REVISION,
-  () => false,
-  () => null,
-  () => null,
   () => null,
   () => ({ jsx: "automatic" }),
   (file: string) => new Error(file),
@@ -433,6 +434,10 @@ return { createModuleSystem, fnv1a64, transformCacheFile, transformCacheStats };
 ) as {
   createModuleSystem: (host: Record<string, unknown>) => ModuleSystem
   fnv1a64: (text: string) => string
+  runtimePlugins: {
+    onLoadHooks: unknown[]
+    register(plugin: { name: string; setup(build: PluginBuild): void }, config: object): void
+  }
   transformCacheFile: (filename: string, options: unknown, source: string) => string | null
   transformCacheStats: { hits: number; misses: number; writes: number; live: number }
 }
@@ -676,6 +681,69 @@ describe("the runtime's ESM rewrite", () => {
       nodeFs.writeFileSync(file, `//${kind} ${JSON.stringify(entry)}${text.slice(nl)}`)
     }
     expect(seen(dir)).toEqual([1, 1])
+  })
+})
+
+describe("the runtime's plugins", () => {
+  afterEach(() => {
+    runtimePlugins.onLoadHooks.length = 0
+  })
+
+  const CONFIGS = {
+    "count.js": "export const runs = [];\n",
+    "base.config.js": 'import { runs } from "./count.js";\nruns.push("base");\nexport default "base";\n',
+    "app.config.js":
+      'import { runs } from "./count.js";\nimport base from "./base.config.js";\nruns.push("app");\nexport default ["app", base, runs];\n',
+    "entry.js": 'export const load = () => import("./app.config.js");\n',
+    "entry.cjs": 'exports.load = () => import("./app.config.js");\n',
+  }
+  /** Registers an async onLoad() for `*.config.js`; the paths it was asked for. */
+  const register = (read: (path: string) => Promise<string> = (path) => Bun.file(path).text()) => {
+    const asked: string[] = []
+    runtimePlugins.register(
+      {
+        name: "configs",
+        setup(build) {
+          build.onLoad({ filter: /\.config\.js$/ }, async ({ path }) => {
+            asked.push(basename(path))
+            return { contents: await read(path), loader: "js" }
+          })
+        },
+      },
+      {},
+    )
+    return asked
+  }
+  type Entry = { load(): Promise<{ default: unknown }> }
+
+  test.each(["entry.js", "entry.cjs"])(
+    "an import() in %s awaits an async onLoad() of the module and of what it imports, and runs each once",
+    async (entry) => {
+      const dir = await project(CONFIGS)
+      const asked = register()
+      const { load } = moduleSystem(dir).makeRequire(dir)(join(dir, entry)) as Entry
+      expect((await load()).default).toEqual(["app", "base", ["base", "app"]])
+      expect(asked).toEqual(["app.config.js", "base.config.js"])
+    },
+  )
+
+  test("an import() rejects with the error of an async onLoad()", async () => {
+    const dir = await project(CONFIGS)
+    register(() => Promise.reject(new Error("no such layer")))
+    const { load } = moduleSystem(dir).makeRequire(dir)(join(dir, "entry.js")) as Entry
+    const failure = await load().then(
+      () => undefined,
+      (error: Error) => error.message,
+    )
+    expect(failure).toBe("no such layer")
+  })
+
+  test("a require() of a module with an async onLoad() says it cannot await", async () => {
+    const dir = await project(CONFIGS)
+    register()
+    expect(() => moduleSystem(dir).makeRequire(dir)(join(dir, "app.config.js"))).toThrow(
+      'onLoad() hook in "configs" returned a Promise',
+    )
   })
 })
 
