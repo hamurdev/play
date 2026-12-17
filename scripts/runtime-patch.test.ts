@@ -935,6 +935,22 @@ return { createBunBuild, transformCacheStats };`,
     expect((await run(dir)).seen).toBe(script)
   })
 
+  test("a page's import() of a URL the build cannot know is the browser's own", async () => {
+    const dir = await project({
+      "entry.js": "const load = (url) => import(url);\nexport const seen = load;",
+    })
+    const load = (await run(dir)).seen as (url: string) => Promise<{ default: number }>
+    const url = "data:text/javascript,export default 7"
+    await expect(load(url)).rejects.toThrow("neither bundled nor external")
+    const scope = globalThis as { document?: object }
+    scope.document = {}
+    try {
+      expect((await load(url)).default).toBe(7)
+    } finally {
+      delete scope.document
+    }
+  })
+
   test("a file imported as text and as code is two modules", async () => {
     const script = "export const value = 1;\n"
     const dir = await project({
