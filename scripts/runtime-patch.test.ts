@@ -921,4 +921,28 @@ return { createBunBuild, transformCacheStats };`,
     expect((await run(dir)).seen).toEqual([1, 1])
     expect(buildCache.hits).toBeGreaterThan(hits)
   })
+
+  test("an import with type text is the file's text and never runs it, also from the transform cache", async () => {
+    const script = "window.started = true;\n"
+    const dir = await project({
+      "node_modules/kit/package.json": JSON.stringify({ name: "kit", exports: "./index.js" }),
+      "node_modules/kit/start.min.js": script,
+      "node_modules/kit/index.js":
+        'import START from "./start.min.js" with { type: "text" };\nexport const start = START;\n',
+      "entry.js": 'import { start } from "kit";\nexport const seen = start;',
+    })
+    expect((await run(dir)).seen).toBe(script)
+    expect((await run(dir)).seen).toBe(script)
+  })
+
+  test("a file imported as text and as code is two modules", async () => {
+    const script = "export const value = 1;\n"
+    const dir = await project({
+      "value.js": script,
+      "text.js": "import VALUE from './value.js' with { 'type': 'text' };\nexport const text = VALUE;\n",
+      "entry.js":
+        'import { text } from "./text.js";\nimport { value } from "./value.js";\nexport const seen = [text, value];',
+    })
+    expect((await run(dir)).seen).toEqual([script, 1])
+  })
 })
