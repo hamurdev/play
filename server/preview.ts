@@ -10,6 +10,7 @@ export const PREVIEW_HEADERS: Record<string, string> = {
   "cross-origin-resource-policy": "cross-origin",
   "cross-origin-opener-policy": "same-origin",
   "service-worker-allowed": "/",
+  "x-robots-tag": "noindex",
 }
 
 export const isPreviewHost = (hostname: string): boolean => PREVIEW_HOST_TEST.test(hostname)

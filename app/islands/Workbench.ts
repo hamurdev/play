@@ -20,7 +20,7 @@ const icon = (name: string, size = "size-4") => Icon({ name: `lucide:${name}`, c
 
 const KIND_ICONS: Record<FileKind, string> = { code: "file-code", json: "braces", text: "file-text", file: "file" }
 
-const MARK = `<svg viewBox="0 0 32 32" aria-hidden="true" class="size-6 shrink-0"><rect width="32" height="32" rx="7" class="fill-primary"/><path d="M10 9v14M22 9v14M10 16h12" stroke-width="3.5" stroke-linecap="round" fill="none" class="stroke-primary-foreground"/></svg>`
+const MARK = `<svg viewBox="0 0 32 32" aria-hidden="true" class="size-6 shrink-0"><rect width="32" height="32" rx="7" class="fill-primary"/><path d="M5 23C5 14 9.5 8 16 8C22.5 8 27 14 27 23C23.6 24.2 20 24.6 16 24.6C12 24.6 8.4 24.2 5 23Z" class="fill-primary-foreground"/></svg>`
 
 const PANEL = "flex min-h-0 min-w-0 flex-col overflow-hidden"
 const BAR = "flex h-12 shrink-0 items-center gap-2 border-b px-3"
@@ -93,7 +93,7 @@ export default defineIsland<WorkbenchProps>({
   <hamur-splitter data-layout="page" class="flex min-h-0 flex-1">
     <hamur-splitter-panel value="code" aria-label="Code" default-size="55" min-size="30" class="${PANEL} flex-[var(--size-page-code,55_1_0px)] max-lg:in-data-[view=preview]:hidden">
       <div class="${BAR}">
-        ${MARK}<h1 class="shrink-0 text-[13px] font-semibold whitespace-nowrap max-sm:sr-only">Hamur playground</h1>
+        ${MARK}<h1 class="shrink-0 text-[13px] font-semibold whitespace-nowrap max-sm:sr-only">Hamur Playground</h1>
         <hamur-select data-framework class="contents">
           <hamur-select-trigger>${button(
             `<hamur-select-value class="truncate">${escapeHtml(framework)}</hamur-select-value><span class="text-muted-foreground" aria-hidden="true">·</span><span data-version class="font-mono text-xs font-normal text-muted-foreground">${escapeHtml(version)}</span>${icon("chevron-down", "size-4 text-muted-foreground")}`,

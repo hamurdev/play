@@ -1,9 +1,19 @@
-import { island, useHead } from "@hamur/adapter-html"
+import { island, useHead, useSeoMeta } from "@hamur/adapter-html"
+import { useSchemaOrg } from "@hamur/seo/html"
+import { defineSoftwareApp } from "@hamur/seo/schema"
 import pkg from "../package.json"
 import { FRAMEWORKS } from "../shared/frameworks.ts"
 import type { GitHubSource } from "../shared/github.ts"
+import { DESCRIPTION } from "../shared/site.ts"
 import Workbench from "./islands/Workbench.ts"
 import { applySavedSizes } from "./workbench/layout.ts"
+
+const HOME = { title: "Run a Hamur app in your browser", description: DESCRIPTION }
+
+function importMeta({ owner, repo, dir }: GitHubSource) {
+  const name = [owner, repo, dir].filter(Boolean).join("/")
+  return { title: name, description: `Run ${name} from GitHub in the browser, edit it and share it with a link.` }
+}
 
 /** The playground page: its head and the island, on a base project or, with `github`, on an import. */
 export function playPage({
@@ -15,15 +25,20 @@ export function playPage({
   notes: string[]
   github?: GitHubSource
 }): string {
+  const { title, description } = github ? importMeta(github) : HOME
+  useSeoMeta({ title, description, ogTitle: title, ogDescription: description })
+  if (!github)
+    useSchemaOrg(
+      defineSoftwareApp({
+        name: "Hamur Playground",
+        description,
+        url: "/",
+        applicationCategory: "DeveloperApplication",
+        operatingSystem: "Any",
+        offers: { price: 0, priceCurrency: "USD" },
+      }),
+    )
   useHead({
-    title: "Hamur playground",
-    meta: [
-      {
-        name: "description",
-        content:
-          "Write a Hamur app in the browser: the files, an editor, hamur dev in a runtime of its own, and its preview.",
-      },
-    ],
     link: github ? [] : [{ rel: "preload", as: "fetch", crossorigin: "anonymous", href: `/base/${framework}.json` }],
     script: [{ innerHTML: applySavedSizes }],
   })
