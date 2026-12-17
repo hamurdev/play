@@ -1,5 +1,6 @@
+import { devCommand, type DevCommand } from "./apps.ts"
 import { DevLife } from "./boot.ts"
-import type { Runtime } from "./session.ts"
+import type { Runtime, Write } from "./session.ts"
 
 const encoder = new TextEncoder()
 
@@ -10,6 +11,8 @@ export class StandIn implements Runtime {
   readonly calls: string[] = []
   /** The last `hamur dev`, moved on by the test. */
   dev: DevLife | undefined
+  /** How the last `hamur dev` was started. */
+  command: DevCommand | undefined
 
   constructor(files: Record<string, string>) {
     for (const [path, text] of Object.entries(files)) this.put(path, text)
@@ -33,8 +36,10 @@ export class StandIn implements Runtime {
   }
   async deps() {}
   async install() {}
-  async startDev() {
-    this.calls.push("startDev")
+  async startDev(write: Write, app: string) {
+    this.calls.push(app ? `startDev ${app}` : "startDev")
+    this.command = await devCommand(app, async (path) => this.files.has(path))
+    write(this.command.line)
     return (this.dev = new DevLife())
   }
   async stopDev() {

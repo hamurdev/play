@@ -48,6 +48,26 @@ describe("a project and its base", () => {
     expect(isShown(".data")).toBe(false)
   })
 
+  test("generated directories and .git are not shown at any depth", () => {
+    expect(isShown("apps/web/.hamur/types.d.ts")).toBe(false)
+    expect(isShown("packages/base/node_modules/x/index.js")).toBe(false)
+    expect(isShown("apps/admin/.output/server/index.mjs")).toBe(false)
+    expect(isShown("apps/web/.data/kv/x")).toBe(false)
+    expect(isShown("vendor/lib/.git/HEAD")).toBe(false)
+    expect(isShown("apps/web/app/pages/index.ts")).toBe(true)
+    expect(isShown("apps/web/hamur.config.ts")).toBe(true)
+  })
+
+  test("Share carries no file of a nested generated directory, from the project or the base", () => {
+    const project = new Map([
+      ["apps/web/app/pages/index.ts", "edited"],
+      ["apps/web/.hamur/types.d.ts", "generated"],
+      ["packages/base/node_modules/x/index.js", "installed"],
+    ])
+    const base = { "apps/web/app/pages/index.ts": "home", "apps/admin/.hamur/old.d.ts": "old" }
+    expect(linkFiles(base, project)).toEqual({ files: { "apps/web/app/pages/index.ts": "edited" }, leftOut: [] })
+  })
+
   test("only a change of dependencies needs a new install", () => {
     const pkg = (deps: Record<string, string>, extra = {}) =>
       JSON.stringify({ name: "a", dependencies: deps, ...extra })

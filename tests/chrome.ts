@@ -59,7 +59,7 @@ export interface Tab {
   stack(): Promise<string[]>
   click(selector: string): Promise<void>
   chord(key: string, modifiers: Modifier[]): Promise<void>
-  /** Presses a key that has no text, on the focused element. */
+  /** Presses a named key on the focused element; Enter submits its form, as a typed one does. */
   press(key: NamedKey): Promise<void>
   insertText(text: string): Promise<void>
   screenshot(): Promise<Uint8Array>
@@ -406,7 +406,8 @@ export async function launchChrome(executable: string): Promise<Chrome> {
         },
         async press(key) {
           const event = { key, code: key, windowsVirtualKeyCode: NAMED_KEYS[key] }
-          await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event }, page)
+          const down = key === "Enter" ? { type: "keyDown", text: "\r" } : { type: "rawKeyDown" }
+          await send("Input.dispatchKeyEvent", { ...down, ...event }, page)
           await send("Input.dispatchKeyEvent", { type: "keyUp", ...event }, page)
         },
         async insertText(text) {

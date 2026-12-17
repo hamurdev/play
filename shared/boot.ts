@@ -34,6 +34,11 @@ export const bootError = {
   devTimeout: () =>
     `hamur dev did not answer on port ${DEV_PORT} within ${READY_TIMEOUT_MS / 1000} s; its output is below.`,
   previewTimeout: () => `The preview did not load within ${PREVIEW_LOAD_TIMEOUT_MS / 1000} s; Retry loads it again.`,
+  noApp: () => 'This workspace has no app: no member has a hamur.config file and a "dev" script that runs hamur dev.',
+  noHamur: (app: string) => {
+    const name = app || "the project"
+    return `hamur is not installed for ${name}: no node_modules/hamur from ${name} up to the project's root.`
+  },
 }
 
 export const unknownFramework = (name: string, frameworks: readonly string[]): string =>

@@ -19,6 +19,11 @@ export interface PlayState {
   active?: string
   expanded: ReadonlySet<string>
   preview: { path: string; live: boolean }
+  /** The workspace apps, folders of the project (`""` for its root). */
+  apps: string[]
+  layers: string[]
+  /** The app `hamur dev` runs in. */
+  app?: string
 }
 
 export interface Store {
@@ -34,6 +39,8 @@ export function createStore(): Store {
     tabs: [],
     expanded: new Set(),
     preview: { path: "/", live: false },
+    apps: [],
+    layers: [],
   }
   const listeners = new Set<(state: PlayState) => void>()
   return {

@@ -80,6 +80,14 @@ export function readWorkspace(files: Record<string, string>): Workspace {
   return { apps, layers, notes: read.notes }
 }
 
+/** What npm prints when it refuses a `workspace:` range, and the line the playground adds under it. */
+export const WORKSPACE_RANGE_REFUSED = 'Unsupported URL Type "workspace:"'
+export const WORKSPACE_RANGE_HINT =
+  'The playground installs with npm, which does not read "workspace:" ranges; use "file:<path>".'
+
+export const notAnApp = (app: string, first: string): string =>
+  `${app} is not an app of this workspace; running ${first || "the project"}.`
+
 /** The `<name>` of the first `@hamur/adapter-<name>` a `package.json` depends on. */
 export function adapterOf(pkg: PackageJson | undefined): string | undefined {
   for (const field of ["dependencies", "devDependencies"]) {
@@ -89,6 +97,11 @@ export function adapterOf(pkg: PackageJson | undefined): string | undefined {
     if (name) return name.slice("@hamur/adapter-".length)
   }
   return undefined
+}
+
+/** The framework of a workspace app: the adapter of its `package.json`, else of the root's, else `html`. */
+export function appFramework(files: Record<string, string>, app: string): string {
+  return adapterOf(packageOf(files, app)) ?? adapterOf(packageOf(files, "")) ?? "html"
 }
 
 /** The framework of a project: the adapter of its `package.json`, else of its first workspace app's, else `html`. */

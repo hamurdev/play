@@ -27,6 +27,7 @@ const BAR = "flex h-12 shrink-0 items-center gap-2 border-b px-3"
 const ROW =
   "group/row flex h-7 cursor-pointer items-center gap-1.5 rounded-md pr-0.5 pl-1.5 outline-none select-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [:focus-visible>&]:ring-2 [:focus-visible>&]:ring-ring/50 [[aria-selected=true]>&]:bg-accent [[aria-selected=true]>&]:font-medium [[aria-selected=true]>&]:text-accent-foreground [[data-editing]>&]:hidden"
 const OPEN = "[[aria-expanded=true]>hamur-tree-item-content_&]"
+const KINDED = "[[data-kind]>hamur-tree-item-content_&]:hidden!"
 const MENU_POPUP =
   "block min-w-44 rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-none transition-[opacity,scale] duration-100 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0"
 const MENU_ITEM =
@@ -44,12 +45,15 @@ const treeFile = (kind: FileKind) =>
   `<template data-template="tree-file" data-kind="${kind}"><hamur-tree-item class="block"><hamur-tree-item-content class="${ROW}"><span class="size-3.5 shrink-0"></span><span class="flex text-muted-foreground">${icon(KIND_ICONS[kind], "size-3.5")}</span>${rowName}${rowMenu()}</hamur-tree-item-content></hamur-tree-item></template>`
 
 const treeFolder = () =>
-  `<template data-template="tree-folder"><hamur-tree-item data-folder class="block"><hamur-tree-item-content class="${ROW}"><hamur-tree-item-toggle class="flex size-3.5 items-center justify-center text-muted-foreground transition-transform duration-150 data-expanded:rotate-90">${icon("chevron-right", "size-3.5")}</hamur-tree-item-toggle><span class="flex text-muted-foreground ${OPEN}:hidden">${icon("folder", "size-3.5")}</span><span class="hidden text-muted-foreground ${OPEN}:flex">${icon("folder-open", "size-3.5")}</span>${rowName}${rowMenu()}</hamur-tree-item-content><hamur-tree-group class="ms-[13px] block border-s border-border/70 ps-1"></hamur-tree-group></hamur-tree-item></template>`
+  `<template data-template="tree-folder"><hamur-tree-item data-folder class="block"><hamur-tree-item-content class="${ROW}"><hamur-tree-item-toggle class="flex size-3.5 items-center justify-center text-muted-foreground transition-transform duration-150 data-expanded:rotate-90">${icon("chevron-right", "size-3.5")}</hamur-tree-item-toggle><span class="flex text-muted-foreground ${OPEN}:hidden ${KINDED}">${icon("folder", "size-3.5")}</span><span class="hidden text-muted-foreground ${OPEN}:flex ${KINDED}">${icon("folder-open", "size-3.5")}</span><span class="hidden text-muted-foreground [[data-kind=app]>hamur-tree-item-content_&]:flex">${icon("app-window", "size-3.5")}</span><span class="hidden text-muted-foreground [[data-kind=layer]>hamur-tree-item-content_&]:flex">${icon("layers", "size-3.5")}</span>${rowName}<span class="hidden size-1.5 shrink-0 rounded-full bg-emerald-500 [[data-running]>hamur-tree-item-content_&]:block"></span>${rowMenu()}</hamur-tree-item-content><hamur-tree-group class="ms-[13px] block border-s border-border/70 ps-1"></hamur-tree-group></hamur-tree-item></template>`
 
 const TREE_FIELD = `<template data-template="tree-field"><div data-field class="py-0.5 pr-0.5 pl-1.5"><hamur-input class="contents"><input data-field-input spellcheck="false" autocomplete="off" class="h-7 w-full min-w-0 rounded-md border border-input bg-background px-2 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"></hamur-input><p data-field-error role="alert" class="px-0.5 pt-1 text-xs text-destructive empty:hidden"></p></div></template>`
 
 const tab = (kind: FileKind) =>
   `<template data-template="tab" data-kind="${kind}"><div data-tab class="group/tab relative flex h-full max-w-56 shrink-0 items-center gap-1 border-r pr-1 pl-3 text-muted-foreground transition-colors hover:text-foreground has-aria-selected:bg-background has-aria-selected:text-foreground has-aria-selected:shadow-[inset_0_2px_0_var(--primary)]"><span class="flex">${icon(KIND_ICONS[kind], "size-3.5")}</span><hamur-tabs-tab class="contents"><button type="button" data-tab-label class="h-full min-w-0 cursor-pointer truncate text-[13px] outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"></button></hamur-tabs-tab><button type="button" data-tab-close class="${ICON_BUTTON} relative z-10 size-5">${icon("x", "size-3.5")}</button></div></template>`
+
+const appItem = () =>
+  `<template data-template="app-item"><hamur-select-item class="${MENU_ITEM}"><hamur-select-item-indicator class="flex size-4 items-center justify-center">${icon("check")}</hamur-select-item-indicator><hamur-select-item-text data-app-path class="font-mono text-xs"></hamur-select-item-text><span data-app-name class="ml-auto truncate pl-3 text-xs text-muted-foreground"></span></hamur-select-item></template>`
 
 const frameworkItem = (name: string) =>
   `<hamur-select-item value="${escapeHtml(name)}" class="${MENU_ITEM}"><hamur-select-item-indicator class="flex size-4 items-center justify-center">${icon("check")}</hamur-select-item-indicator><hamur-select-item-text>${escapeHtml(name)}</hamur-select-item-text></hamur-select-item>`
@@ -150,6 +154,19 @@ export default defineIsland<WorkbenchProps>({
     <hamur-splitter-panel value="preview" aria-label="Preview" min-size="25" class="${PANEL} flex-[var(--size-page-preview,45_1_0px)] max-lg:in-data-[view=code]:hidden">
       <div class="${BAR}">
         <span data-preview-status class="relative flex size-2 shrink-0 rounded-full bg-muted-foreground/40 data-[status=ready]:bg-emerald-500 data-[status=stopped]:bg-destructive"><span data-preview-label class="sr-only">Preview starting</span></span>
+        <hamur-select data-app hidden class="contents">
+          <hamur-select-trigger>${button(
+            `<hamur-select-value class="truncate font-mono text-xs"></hamur-select-value>${icon("chevron-down", "size-4 text-muted-foreground")}`,
+            {
+              attrs: 'aria-label="App"',
+              bare: true,
+              variant: "ghost",
+              small: true,
+              className: "max-w-48 min-w-0 gap-1.5 text-foreground",
+            },
+          )}</hamur-select-trigger>
+          <hamur-select-portal data-app-portal container="[data-layer]"><hamur-select-positioner class="z-50 outline-none"><hamur-select-popup class="block max-h-80 min-w-(--anchor-width) overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-none"><hamur-select-list data-app-list class="block"></hamur-select-list></hamur-select-popup></hamur-select-positioner></hamur-select-portal>
+        </hamur-select>
         <form data-address class="flex h-8 min-w-0 flex-1 items-center rounded-md bg-muted/50 px-2.5 transition-shadow focus-within:ring-2 focus-within:ring-ring/50">
           <hamur-input class="contents"><input data-preview-path value="/" aria-label="Preview path" spellcheck="false" autocomplete="off" class="h-full min-w-0 flex-1 truncate bg-transparent font-mono text-xs outline-none"></hamur-input>
         </form>
@@ -239,7 +256,7 @@ export default defineIsland<WorkbenchProps>({
     </hamur-alert-dialog-popup>
   </hamur-alert-dialog-portal>
 </hamur-alert-dialog>
-${FILE_KINDS.map(treeFile).join("")}${treeFolder()}${TREE_FIELD}${FILE_KINDS.map(tab).join("")}`,
+${FILE_KINDS.map(treeFile).join("")}${treeFolder()}${TREE_FIELD}${FILE_KINDS.map(tab).join("")}${appItem()}`,
   hydrate(el, props) {
     let stop: (() => Promise<void>) | undefined
     let gone = false

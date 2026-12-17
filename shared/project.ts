@@ -6,8 +6,9 @@ export const LOCKFILES = ["bun.lock", "package-lock.json", "pnpm-lock.yaml", "ya
 export const LONG_LINK = 8000
 
 export function isShown(path: string): boolean {
-  const [first] = path.split("/")
-  return first !== ".git" && !(GENERATED_DIRS as readonly string[]).includes(first!)
+  return path
+    .split("/")
+    .every((segment) => segment !== ".git" && !(GENERATED_DIRS as readonly string[]).includes(segment))
 }
 
 /** A share link's files on top of the base project; a `null` for a file the base project does not have is skipped. */
@@ -34,6 +35,7 @@ export function linkFiles(
   const files: Record<string, string | null> = {}
   const leftOut: string[] = []
   for (const path of [...project.keys(), ...binary].sort()) {
+    if (!isShown(path)) continue
     const name = path.slice(path.lastIndexOf("/") + 1)
     if ((LOCKFILES as readonly string[]).includes(name)) {
       if (path in base) continue
@@ -44,7 +46,8 @@ export function linkFiles(
     if (text === undefined) leftOut.push(`${path} (binary)`)
     else if (base[path] !== text) files[path] = text
   }
-  for (const path of Object.keys(base).sort()) if (!project.has(path) && !binary.has(path)) files[path] = null
+  for (const path of Object.keys(base).sort())
+    if (isShown(path) && !project.has(path) && !binary.has(path)) files[path] = null
   return { files, leftOut }
 }
 

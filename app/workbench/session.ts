@@ -2,7 +2,9 @@ import { Vivari, VivariError, type VivariProcess } from "@vivari/core"
 import { BootError, bootError, DEV_PORT } from "../../shared/boot.ts"
 import { isShown } from "../../shared/project.ts"
 import { toTree } from "../../shared/tree.ts"
+import { WORKSPACE_RANGE_HINT, WORKSPACE_RANGE_REFUSED } from "../../shared/workspace.ts"
 import { describeError } from "./act.ts"
+import { devCommand } from "./apps.ts"
 import { DevLife, type DevProcess } from "./boot.ts"
 
 export const APP_DIR = "/home/user/app"
@@ -43,7 +45,8 @@ export interface Runtime {
   mount(files: Record<string, string>): Promise<void>
   deps(write: Write): Promise<void>
   install(write: Write): Promise<void>
-  startDev(write: Write): Promise<DevProcess>
+  /** `hamur dev` in the workspace app `app`, a folder of the project (`""` for its root). */
+  startDev(write: Write, app: string): Promise<DevProcess>
   stopDev(): Promise<void>
   read(path: string): Promise<Uint8Array>
   write(path: string, text: string): Promise<void>
@@ -115,21 +118,31 @@ export class Session implements Runtime {
   async install(write: Write): Promise<void> {
     write("$ bun install\n")
     const install = await this.vivari.spawn("bun", ["install"], { cwd: APP_DIR })
-    pipe("bun install", install, write)
+    let refused = false
+    const piped = pipe("bun install", install, (text) => {
+      refused ||= text.includes(WORKSPACE_RANGE_REFUSED)
+      write(text)
+    })
     const code = await install.exit
-    if (code !== 0) throw new BootError(bootError.install(code))
+    if (code === 0) return
+    await Promise.race([piped, new Promise((resolve) => setTimeout(resolve, 1000))])
+    if (refused) write(`${WORKSPACE_RANGE_HINT}\n`)
+    throw new BootError(bootError.install(code))
   }
 
-  /** Starts `hamur dev`; its state is `ready` once port 3000 answers, and `exited` when it ends without a stop of the page. */
-  async startDev(write: Write): Promise<DevProcess> {
+  /** Starts `hamur dev` in `app`; its state is `ready` once port 3000 answers, and `exited` when it ends without a stop of the page. */
+  async startDev(write: Write, app: string): Promise<DevProcess> {
+    const command = await devCommand(app, (path) => this.vivari.fs.exists(`${APP_DIR}/${path}`))
     const life = new DevLife()
     const stop = this.vivari.on("server-ready", (port, url) => {
       if (port === DEV_PORT) life.set({ kind: "ready", url })
     })
-    write("$ hamur dev\n")
+    write(command.line)
     let spawned: VivariProcess
     try {
-      spawned = await this.vivari.spawn("bun", ["node_modules/hamur/bin/hamur.ts", "dev"], { cwd: APP_DIR })
+      spawned = await this.vivari.spawn("bun", command.argv, {
+        cwd: command.cwd ? `${APP_DIR}/${command.cwd}` : APP_DIR,
+      })
     } catch {
       stop()
       life.set({ kind: "exited", code: 127 })
@@ -220,8 +233,8 @@ export class Session implements Runtime {
   }
 }
 
-function pipe(command: string, process: VivariProcess, write: Write): void {
-  ;(async () => {
+function pipe(command: string, process: VivariProcess, write: Write): Promise<void> {
+  return (async () => {
     for await (const chunk of process.output) write(chunk)
   })().catch((error: unknown) => {
     const line = `[play] The output of ${command} stopped: ${describeError(error)}`

@@ -628,6 +628,11 @@ async function playground(
   expect(await tab.evaluate<string>('document.querySelector("[data-preview-label]")?.textContent ?? ""')).toBe(
     "Preview ready",
   )
+  expect(
+    await tab.evaluate<boolean>(
+      'document.querySelector("[data-app] hamur-select-trigger button")?.checkVisibility() === false',
+    ),
+  ).toBe(true)
   expect(await tab.evaluate<boolean>(ADDRESS_HOST)).toBe(false)
   expect(await tab.evaluate<string>(FIELD_PATH)).toBe("/")
   expect(
@@ -847,4 +852,98 @@ test.skipIf(!executable)(
     chrome = undefined
   },
   600_000,
+)
+
+const MONOREPO_DIR = "examples/monorepo"
+const KINDS =
+  '[...document.querySelectorAll("hamur-tree-item[data-folder][data-kind]")].map((item) => item.dataset.path + " " + item.dataset.kind + (item.hasAttribute("data-running") ? " running" : "")).sort()'
+
+/** Loads `path` through the preview's address and waits for the preview to show `has`. */
+async function previewText(tab: Tab, path: string, has: string): Promise<string> {
+  await tab.click("[data-preview-path]")
+  await tab.chord("a", ["Control"])
+  await tab.insertText(path)
+  await tab.press("Enter")
+  return until(`the preview did not show "${has}" at ${path}`, async () => {
+    const text = await tab.evaluateInFrame<string>(isPreview, 'document.body?.innerText ?? ""')
+    return text?.includes(has) ? text : undefined
+  })
+}
+
+const lines = (text: string) => text.split("\n").map((line) => line.trim())
+
+test.skipIf(!executable)(
+  "an import of examples/monorepo runs hamur dev in apps/admin, and the app picker runs apps/web",
+  async () => {
+    const fixture = (await Bun.file(`${import.meta.dir}/fixtures/monorepo.json`).json()) as {
+      commit: string
+      files: Record<string, string>
+    }
+    const tag = `v${JSON.parse(fixture.files[`${MONOREPO_DIR}/package.json`]!).dependencies.hamur}`
+    const github = gitHubStandIn({ owner: "productdevbook", repo: "hamur", tags: [tag], ...fixture })
+    const heading = (app: string) =>
+      /<h1[^>]*>([^<]*)<\/h1>/.exec(fixture.files[`${MONOREPO_DIR}/${app}/${PAGE}`]!)?.[1]?.trim()
+    const h1 = 'document.querySelector("h1")?.textContent?.trim() ?? ""'
+    const layout = 'document.querySelector("header")?.parentElement?.className ?? ""'
+
+    chrome = await launchChrome(executable!)
+    const tab = await chrome.open(1440, 900)
+    await tab.route(GITHUB_ORIGINS, (asked) => github.answer(asked))
+    try {
+      await tab.navigate(url(`/github/productdevbook/hamur/tree/${tag}/${MONOREPO_DIR}`))
+      await until("the import did not reach ready", () => tab.evaluate<boolean>(READY), 480_000)
+      expect(await tab.evaluate<string>(OUTPUT)).toContain("$ cd apps/admin && hamur dev --port 3000")
+      await until("the preview did not show apps/admin's <h1>", async () =>
+        (await tab.evaluateInFrame<string>(isPreview, h1)) === heading("apps/admin") ? true : undefined,
+      )
+      expect(await tab.evaluate<string[]>(KINDS)).toEqual([
+        "apps/admin app running",
+        "apps/web app",
+        "packages/base layer",
+      ])
+      expect(await tab.evaluate<boolean>('document.querySelector("[data-app]")?.hidden === false')).toBe(true)
+      expect(await tab.evaluateInFrame<string>(isPreview, layout)).toBe("theme-layout")
+      expect(lines(await previewText(tab, "/robots.txt", "Disallow:"))).toContain("Disallow: /")
+
+      await tab.click("[data-app] hamur-select-trigger button")
+      const item = '[data-app-item="apps/web"]'
+      await until("the app picker did not open", () =>
+        tab.evaluate<boolean>(`document.querySelector(${JSON.stringify(item)})?.checkVisibility() === true`),
+      )
+      await tab.click(item)
+      await until("the picker did not start hamur dev in apps/web", async () =>
+        (await tab.evaluate<string>(OUTPUT)).includes("$ cd apps/web && hamur dev --port 3000") ? true : undefined,
+      )
+      await until("apps/web did not reach ready", () => tab.evaluate<boolean>(READY), 180_000)
+      await until("the preview did not show apps/web's <h1>", async () =>
+        (await tab.evaluateInFrame<string>(isPreview, h1)) === heading("apps/web") ? true : undefined,
+      )
+      expect(await tab.evaluate<string[]>(KINDS)).toEqual([
+        "apps/admin app",
+        "apps/web app running",
+        "packages/base layer",
+      ])
+      expect(await tab.evaluateInFrame<string>(isPreview, layout)).toBe("base-layout")
+      expect(
+        await tab.evaluateInFrame<string>(isPreview, 'document.querySelector(".acme-card p")?.textContent ?? ""'),
+      ).toBe("This card comes from the base layer.")
+      await previewText(tab, "/about", "A page of the web app only.")
+      const output = await tab.evaluate<string>(OUTPUT)
+      expect(output).not.toContain("Refused")
+      expect(output).not.toContain("HAMUR_E")
+    } catch (error) {
+      await report(tab, "monorepo", error).catch((failure: unknown) =>
+        console.error(`The report failed too: ${message(failure)}`),
+      )
+      throw error
+    } finally {
+      await tab
+        .screenshot()
+        .then((png) => Bun.write(`${RESULTS}/play-monorepo.png`, png))
+        .catch(() => {})
+      await chrome?.close()
+      chrome = undefined
+    }
+  },
+  900_000,
 )

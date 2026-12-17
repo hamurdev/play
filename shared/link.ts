@@ -1,9 +1,12 @@
+import { isShown } from "./project.ts"
+
 export interface LinkInput {
   framework: string
   version: string
   files: Record<string, string | null>
   open?: string[]
   preview?: string
+  app?: string
 }
 
 export class LinkError extends Error {
@@ -14,7 +17,6 @@ export const LINK_LIMITS = { paths: 500, bytes: 5 * 1024 * 1024 }
 
 export const LINK_ORIGIN = "https://play.hamur.dev"
 
-const GENERATED = ["node_modules/", ".hamur/", ".output/"]
 const MIB = 1024 * 1024
 // A gzip of a few KiB can expand to gigabytes; past this the JSON cannot hold 5 MiB of text.
 const MAX_JSON_BYTES = 8 * LINK_LIMITS.bytes
@@ -22,6 +24,7 @@ const MAX_JSON_BYTES = 8 * LINK_LIMITS.bytes
 export async function encodeLink(input: LinkInput, origin: string = LINK_ORIGIN): Promise<string> {
   checkFiles(input.files)
   if (input.preview !== undefined) checkPreview(input.preview)
+  if (input.app !== undefined) checkApp(input.app)
   const sorted = Object.fromEntries(
     Object.keys(input.files)
       .sort()
@@ -31,6 +34,7 @@ export async function encodeLink(input: LinkInput, origin: string = LINK_ORIGIN)
   const parts = [`v=${encodeValue(input.version)}`, `files=${toBase64Url(await gzip(json))}`]
   if (input.open?.length) parts.push(`open=${input.open.map(encodeValue).join(",")}`)
   if (input.preview !== undefined) parts.push(`preview=${encodeValue(input.preview)}`)
+  if (input.app !== undefined) parts.push(`app=${encodeValue(input.app)}`)
   const url = new URL(origin)
   if (input.framework !== "html" && url.pathname === "/") url.searchParams.set("framework", input.framework)
   return `${url.href}#${parts.join("&")}`
@@ -56,6 +60,10 @@ export async function decodeLink(href: string): Promise<LinkInput> {
   if (hash.has("preview")) {
     link.preview = decodeValue(hash.get("preview")!)
     checkPreview(link.preview)
+  }
+  if (hash.has("app")) {
+    link.app = decodeValue(hash.get("app")!)
+    checkApp(link.app)
   }
   return link
 }
@@ -97,8 +105,7 @@ function checkFiles(files: Record<string, string | null>): void {
   checkLimits(paths.length, bytes)
   for (const path of paths) {
     if (!isProjectPath(path)) throw new LinkError(`files: "${path}" is not a path inside the project`)
-    if (GENERATED.some((dir) => path.startsWith(dir)))
-      throw new LinkError(`files: "${path}" is generated and not part of a link`)
+    if (!isShown(path)) throw new LinkError(`files: "${path}" is generated and not part of a link`)
   }
 }
 
@@ -109,6 +116,10 @@ export function isProjectPath(path: string): boolean {
 
 function checkPreview(preview: string): void {
   if (!preview.startsWith("/")) throw new LinkError(`preview: "${preview}" does not start with "/"`)
+}
+
+function checkApp(app: string): void {
+  if (!isProjectPath(app)) throw new LinkError(`app: "${app}" is not a path inside the project`)
 }
 
 const encodeValue = (value: string): string => encodeURIComponent(value).replaceAll("%2F", "/")

@@ -31,6 +31,7 @@ export class TreeView {
   #keys: readonly string[] = []
   #closeField: (() => void) | undefined
   #ids = 0
+  #kinds: { apps: readonly string[]; layers: readonly string[]; running?: string } = { apps: [], layers: [] }
   #target: { path: string; folder: boolean } | undefined
   #chosen: string | undefined
   readonly #menu: MenuHandle
@@ -103,6 +104,20 @@ export class TreeView {
     for (const path of expanded) if (!this.#folders.has(path)) expanded.delete(path)
     this.#expand(expanded)
     this.select(this.store.get().active)
+  }
+
+  /** Marks the folders that are workspace apps (`data-kind="app"`) or layer packages (`"layer"`), and the app that runs. */
+  kinds(apps: readonly string[], layers: readonly string[], running: string | undefined): void {
+    this.#kinds = { apps, layers, running }
+    for (const [key, row] of this.#rows) if (key.endsWith("/")) this.#mark(row, key.slice(0, -1))
+  }
+
+  #mark(row: Row, path: string): void {
+    const kind = this.#kinds.apps.includes(path) ? "app" : this.#kinds.layers.includes(path) ? "layer" : undefined
+    if (kind) row.dataset.kind = kind
+    else delete row.dataset.kind
+    if (path === this.#kinds.running) row.dataset.running = ""
+    else delete row.dataset.running
   }
 
   /** Selects the row of the active file, or none. */
@@ -212,6 +227,7 @@ export class TreeView {
     if (folder) {
       row.selectable = false
       row.expandable = true
+      this.#mark(row, path)
     }
     row.querySelector("[data-name]")!.textContent = name
     const trigger = row.querySelector<HTMLButtonElement>(":scope > hamur-tree-item-content [data-row-menu]")!
