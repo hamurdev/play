@@ -884,6 +884,7 @@ test.skipIf(!executable)(
     const heading = (app: string) =>
       /<h1[^>]*>([^<]*)<\/h1>/.exec(fixture.files[`${MONOREPO_DIR}/${app}/${PAGE}`]!)?.[1]?.trim()
     const h1 = 'document.querySelector("h1")?.textContent?.trim() ?? ""'
+    const layout = 'document.querySelector("header")?.parentElement?.className ?? ""'
 
     chrome = await launchChrome(executable!)
     const tab = await chrome.open(1440, 900)
@@ -901,6 +902,7 @@ test.skipIf(!executable)(
         "packages/base layer",
       ])
       expect(await tab.evaluate<boolean>('document.querySelector("[data-app]")?.hidden === false')).toBe(true)
+      expect(await tab.evaluateInFrame<string>(isPreview, layout)).toBe("theme-layout")
       expect(lines(await previewText(tab, "/robots.txt", "Disallow:"))).toContain("Disallow: /")
 
       await tab.click("[data-app] hamur-select-trigger button")
@@ -921,7 +923,11 @@ test.skipIf(!executable)(
         "apps/web app running",
         "packages/base layer",
       ])
-      expect(lines(await previewText(tab, "/robots.txt", "Disallow:"))).toContain("Disallow: /drafts/")
+      expect(await tab.evaluateInFrame<string>(isPreview, layout)).toBe("base-layout")
+      expect(
+        await tab.evaluateInFrame<string>(isPreview, 'document.querySelector(".acme-card p")?.textContent ?? ""'),
+      ).toBe("This card comes from the base layer.")
+      await previewText(tab, "/about", "A page of the web app only.")
       const output = await tab.evaluate<string>(OUTPUT)
       expect(output).not.toContain("Refused")
       expect(output).not.toContain("HAMUR_E")
