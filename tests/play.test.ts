@@ -688,11 +688,13 @@ async function playground(
   return link
 }
 
-test("the server renders the asked framework, the pinned hamur and the base project's preload, and no link to a missing file", async () => {
+test("the server renders the asked framework, the pinned hamur and the base project's preload, and points at llms.txt", async () => {
   const pkg = (await Bun.file(`${import.meta.dir}/../package.json`).json()) as { dependencies: Record<string, string> }
   const html = await (await fetch(url("/?framework=nope"))).text()
   expect(html).toContain("Unknown framework")
-  expect(html).not.toContain("/llms.txt")
+  expect(html).toContain('rel="help" href="/llms.txt"')
+  expect((await fetch(url("/llms.txt"))).status).toBe(200)
+  expect((await fetch(url("/api/share"))).status).toBe(200)
   expect(/<span data-version[^>]*>([^<]*)<\/span>/.exec(html)?.[1]).toBe(pkg.dependencies.hamur)
   const links = html.match(/<link [^>]*>/g) ?? []
   expect(
