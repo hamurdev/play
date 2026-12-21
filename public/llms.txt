@@ -1,0 +1,50 @@
+# Hamur Playground
+
+> https://play.hamur.dev runs a Hamur app in the browser: an editor, `bun install` and `hamur dev` in the tab, and the running
+> app beside it. A share link carries the files that differ from a starter app, the base project, in the URL itself; nothing
+> is stored. Hamur's docs are at https://hamur.dev.
+
+## Make a link
+
+`POST https://play.hamur.dev/api/share` with `content-type: application/json` and
+
+    { "framework"?: string, "files": { "<path>": "<text>" | null }, "open"?: string[], "preview"?: string }
+
+- `framework`: `html` (the default), `react`, `preact`, `vue`, `svelte`, `solid` or `angular`.
+- `files`: each path added to the base project or changed, with its whole text; `null` deletes a base project file.
+- `open`: the paths to open in tabs, the first shown.
+- `preview`: the path the preview shows, starting with `/`.
+
+It answers `200 { "url": "<share link>" }`, and otherwise `{ "error": "<why>" }` with 400, 413 or 415.
+`GET https://play.hamur.dev/api/share` answers this contract as JSON, with the Hamur version the playground runs.
+
+    curl -s https://play.hamur.dev/api/share \
+      -H 'content-type: application/json' \
+      -d '{"files":{"app/pages/index.ts":"export default () => \"<h1>Hello</h1>\"\n"},"preview":"/"}'
+
+## The link format
+
+    https://play.hamur.dev/?framework=react#v=<version>&files=<data>&open=<path>,<path>&preview=<path>&app=<folder>
+
+- `framework` (query): absent means `html`.
+- `v`: the Hamur version the link was made on. The playground runs one release; a link made on another runs on that one.
+- `files`: base64url without padding (RFC 4648 section 5) of the gzip (RFC 1952) of the UTF-8 JSON object of `files` above.
+- `open`, `preview`: optional, each value percent-encoded.
+- `app`: optional, for a Bun workspace: the folder of the app that runs.
+
+## Limits
+
+- A path is relative, with `/` between its segments, and has no `..` segment. Nothing under `node_modules/`, `.hamur/` or
+  `.output/` is part of a link.
+- At most 500 paths and 5 MiB of text in a link, and at most 1 MiB in the body of a `POST`.
+- A link holds text files only. GitHub and most chats cut links longer than 8,000 characters.
+
+## What does not run there
+
+The runtime in the browser stands in for Bun and lacks part of it. An app that needs one of these fails there:
+
+- `hamur build`, `hamur generate` and `hamur preview`: `Bun.build` cannot minify or split there.
+- Markdown pages, `.md` imports and `@hamur/content`: there is no `Bun.markdown`.
+- `@hamur/image` and the icons of `@hamur/pwa`: there is no `Bun.Image`.
+- Packages with a native `.node` addon, and database servers over TCP (`Bun.SQL`, Redis).
+- A `fetch` of an origin that sends no CORS headers.

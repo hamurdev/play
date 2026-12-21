@@ -58,7 +58,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      - name: The page and the package index answer 200
+      - name: The page, the package index and the share endpoint answer 200
         if: env.HAS_CLOUDFLARE == 'true'
         run: |
           # A first deploy creates the custom domain; its DNS record takes a while to resolve.
@@ -66,7 +66,7 @@ jobs:
             [ "$(curl -s -o /dev/null -w '%{http_code}' https://play.hamur.dev/ || true)" = 200 ] && break
             sleep 10
           done
-          for path in / /deps/index.json; do
+          for path in / /deps/index.json /api/share; do
             status=$(curl -s -o /dev/null -w '%{http_code}' --retry 3 --retry-delay 2 --retry-all-errors "https://play.hamur.dev${path}" || true)
             [ "$status" = 200 ] || { echo "::error::${path} answered ${status}"; exit 1; }
             echo "${path} answers 200"
