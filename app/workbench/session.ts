@@ -40,6 +40,12 @@ export interface TransformCacheReport {
   processes: TransformCacheProcess[]
 }
 
+/** A command line running in the project; `exit` resolves with its code once its output is written. */
+export interface CommandProcess {
+  readonly exit: Promise<number>
+  kill(): void
+}
+
 /** What the workbench asks of the runtime; paths are relative to the project. */
 export interface Runtime {
   mount(files: Record<string, string>): Promise<void>
@@ -48,6 +54,8 @@ export interface Runtime {
   /** `hamur dev` in the workspace app `app`, a folder of the project (`""` for its root). */
   startDev(write: Write, app: string): Promise<DevProcess>
   stopDev(): Promise<void>
+  /** `line` in the runtime's `sh` at the project's root, with its input at its end. */
+  exec(write: Write, line: string): Promise<CommandProcess>
   read(path: string): Promise<Uint8Array>
   write(path: string, text: string): Promise<void>
   mkdir(path: string): Promise<void>
@@ -173,6 +181,18 @@ export class Session implements Runtime {
     dev.life.set({ kind: "stopped" })
     dev.process.kill()
     await dev.process.exit.catch(() => {})
+  }
+
+  async exec(write: Write, line: string): Promise<CommandProcess> {
+    const spawned = await this.vivari.spawn("sh", ["-c", line], { cwd: APP_DIR })
+    const piped = pipe(line, spawned, write)
+    // End of input, so a prompt does not wait for a key nobody can type.
+    await spawned.input.close()
+    const exit = spawned.exit.then(async (code) => {
+      await Promise.race([piped, new Promise((resolve) => setTimeout(resolve, 1000))])
+      return code
+    })
+    return { exit, kill: () => spawned.kill() }
   }
 
   write(path: string, text: string): Promise<void> {

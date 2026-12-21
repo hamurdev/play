@@ -19,6 +19,7 @@ const VERBS: [Action, string][] = [
   ["share", "make a link of the project"],
   ["reset", "reset the project"],
   ["restart", "restart hamur dev"],
+  ["run", "run the command"],
 ]
 
 const exists = () => Object.assign(new Error("file already exists"), { code: "EEXIST" })

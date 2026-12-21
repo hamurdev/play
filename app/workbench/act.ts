@@ -1,4 +1,5 @@
-export type Action = "create" | "createFolder" | "rename" | "delete" | "open" | "save" | "share" | "reset" | "restart"
+export type Action =
+  "create" | "createFolder" | "rename" | "delete" | "open" | "save" | "share" | "reset" | "restart" | "run"
 
 export const VERBS: Record<Action, string> = {
   create: "create",
@@ -10,6 +11,7 @@ export const VERBS: Record<Action, string> = {
   share: "make a link of the project",
   reset: "reset the project",
   restart: "restart hamur dev",
+  run: "run the command",
 }
 
 /** `<code>: <message>`: the error's `code` when it is a string (`EEXIST`, a `VivariError`'s), else its `name`. */

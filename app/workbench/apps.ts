@@ -30,7 +30,7 @@ export async function devCommand(app: string, exists: (path: string) => Promise<
   throw new BootError(bootError.noHamur(app))
 }
 
-const WORKSPACE_FILE = /(?:^|\/)(?:package\.json|hamur\.config\.(?:ts|mts|js|mjs))$/
+export const WORKSPACE_FILE = /(?:^|\/)(?:package\.json|hamur\.config\.(?:ts|mts|js|mjs))$/
 
 export interface AppsOptions {
   store: Store

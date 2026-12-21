@@ -8,6 +8,7 @@ Run a [Hamur](https://hamur.dev) app in your browser, edit it live and share it 
 
 - **Nothing to install.** `bun install` and `hamur dev` run inside the tab.
 - **Live preview.** Save a file and the preview shows the change.
+- **A command line.** `bun add`, `bunx hamur add` and `bunx hamur module add` run under Output; Ctrl+C stops a command.
 - **Share with a link.** Your files are in the link itself; no server stores them.
 - **Open a GitHub repository.** Any public Hamur app has its own playground address.
 - **Monorepos.** A Bun workspace opens with a menu of its apps.

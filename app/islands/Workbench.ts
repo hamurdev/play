@@ -205,6 +205,10 @@ export default defineIsland<WorkbenchProps>({
               ),
           )}
           <pre data-output class="min-h-0 flex-1 overflow-auto bg-background [scrollbar-gutter:stable] px-3 py-2 font-mono text-xs leading-normal break-all whitespace-pre-wrap"></pre>
+          <form data-command class="flex h-9 shrink-0 items-center gap-2 border-t px-3 focus-within:bg-muted/50 in-data-collapsed:hidden">
+            <span aria-hidden="true" class="font-mono text-xs text-muted-foreground">$</span>
+            <hamur-input class="contents"><input data-command-line readonly aria-label="Command" placeholder="bun add zod" spellcheck="false" autocomplete="off" autocapitalize="off" class="h-full min-w-0 flex-1 bg-transparent font-mono text-xs outline-none placeholder:text-muted-foreground"></hamur-input>
+          </form>
         </hamur-splitter-panel>
       </hamur-splitter>
     </hamur-splitter-panel>
