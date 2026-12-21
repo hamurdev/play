@@ -174,6 +174,7 @@ async function report(tab: Tab, label: string, error: unknown): Promise<void> {
   if (answers)
     lines.push(
       `Preview iframe src: ${await read(tab.evaluate<string>('document.querySelector("iframe[data-preview]")?.src ?? "(no iframe)"'))}`,
+      `Preview address: ${await read(tab.evaluate<string>(FIELD_PATH))}`,
       `Status: ${await read(tab.evaluate<string>(STATUS))}`,
       `Confirm dialog: ${await read(tab.evaluate<string>(DIALOG))}`,
       `Draft records: ${await read(tab.evaluate<string>(DRAFT_KEYS))}`,
@@ -1024,6 +1025,7 @@ test.skipIf(!executable)(
         await Bun.sleep(3000)
         return undefined
       })
+      expect(await tab.evaluate<string>(FIELD_PATH)).toBe("/team")
     } catch (error) {
       await report(tab, "command", error).catch((failure: unknown) =>
         console.error(`The report failed too: ${message(failure)}`),
