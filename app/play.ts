@@ -41,10 +41,13 @@ export function playPage({
       }),
     )
   useHead({
-    link: github ? [] : [{ rel: "preload", as: "fetch", crossorigin: "anonymous", href: `/base/${framework}.json` }],
+    link: [
+      { rel: "help", href: "/llms.txt" },
+      ...(github ? [] : [{ rel: "preload", as: "fetch", crossorigin: "anonymous", href: `/base/${framework}.json` }]),
+    ],
     script: [{ innerHTML: applySavedSizes }],
   })
-  return `<noscript><p class="mx-auto my-12 max-w-xl px-4">The playground runs Bun and hamur dev inside this page, which needs JavaScript. The Hamur docs are at <a href="https://hamur.dev">hamur.dev</a>.</p></noscript>
+  return `<noscript><p class="mx-auto my-12 max-w-xl px-4">The playground runs Bun and hamur dev inside this page, which needs JavaScript. The Hamur docs are at <a href="https://hamur.dev">hamur.dev</a>. To make a link to an app without a browser, read <a href="/llms.txt">llms.txt</a>.</p></noscript>
 ${island(Workbench, {
   version: pkg.dependencies.hamur,
   frameworks: [...FRAMEWORKS],

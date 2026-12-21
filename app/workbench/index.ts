@@ -20,6 +20,7 @@ import { appFramework, workspaceMembers } from "../../shared/workspace.ts"
 import { createAct, describeError } from "./act.ts"
 import { Apps } from "./apps.ts"
 import { Boot, Stopped } from "./boot.ts"
+import { Commands } from "./command.ts"
 import {
   DRAFTS_OFF,
   draftKey,
@@ -233,7 +234,12 @@ export function startWorkbench(
 
   const picker = new AppPicker(island, apps, (app) => void act("restart", undefined, () => switchApp(app)), signal)
 
-  const reinstall = () => queue.reinstall().then(loadPreview).catch(unlessStopped)
+  const reinstall = () =>
+    commands
+      .idle()
+      .then(() => queue.reinstall())
+      .then(loadPreview)
+      .catch(unlessStopped)
 
   const restart = () =>
     queue
@@ -243,6 +249,33 @@ export function startWorkbench(
       })
       .then(loadPreview)
       .catch(unlessStopped)
+
+  const commandLine = find<HTMLInputElement>("[data-command-line]")
+
+  const commands = new Commands({
+    queue,
+    runtime: () => session!,
+    write,
+    signal,
+    busy: (running) => (commandLine.readOnly = running),
+    restart: (install) => void act("restart", undefined, install ? reinstall : restart),
+  })
+
+  const submitCommand = (event: Event) => {
+    event.preventDefault()
+    const line = commandLine.value.trim()
+    if (commandLine.readOnly || !line) return
+    commandLine.value = ""
+    void act("run", undefined, () => commands.run(line))
+  }
+
+  const interruptCommand = (event: Event) => {
+    const { key, ctrlKey, metaKey, altKey } = event as KeyboardEvent
+    if (!ctrlKey || metaKey || altKey || key.toLowerCase() !== "c" || !commands.busy) return
+    if (commandLine.selectionStart !== commandLine.selectionEnd) return
+    event.preventDefault()
+    commands.stop()
+  }
 
   const removeEntry = (path: string, folder: boolean) =>
     act("delete", path, async () => {
@@ -490,6 +523,7 @@ export function startWorkbench(
 
     detach = session!.vivari.attachPreview(preview.frame)
     enable("[data-share]")
+    commandLine.readOnly = false
     await apps.start()
     await loadPreview()
   }
@@ -583,6 +617,8 @@ export function startWorkbench(
     [find("[data-new-folder]"), "click", () => tree.create(true)],
     [find("[data-output-clear]"), "click", () => output.clear()],
     [collapse, "click", toggleOutput],
+    [find("[data-command]"), "submit", submitCommand],
+    [commandLine, "keydown", interruptCommand],
     [window, "pagehide", () => writer?.flush()],
   ]
   for (const [target, type, listener] of listeners) target.addEventListener(type, listener, { signal })

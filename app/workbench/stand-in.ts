@@ -1,6 +1,6 @@
 import { devCommand, type DevCommand } from "./apps.ts"
 import { DevLife } from "./boot.ts"
-import type { Runtime, Write } from "./session.ts"
+import type { CommandProcess, Runtime, Write } from "./session.ts"
 
 const encoder = new TextEncoder()
 
@@ -13,6 +13,9 @@ export class StandIn implements Runtime {
   dev: DevLife | undefined
   /** How the last `hamur dev` was started. */
   command: DevCommand | undefined
+
+  /** What a command line does; it resolves with its exit code. */
+  script: (line: string) => Promise<number> = async () => 0
 
   constructor(files: Record<string, string>) {
     for (const [path, text] of Object.entries(files)) this.put(path, text)
@@ -45,6 +48,17 @@ export class StandIn implements Runtime {
   async stopDev() {
     this.calls.push("stopDev")
     this.dev?.set({ kind: "stopped" })
+  }
+  async exec(_write: Write, line: string): Promise<CommandProcess> {
+    this.calls.push(`exec ${line}`)
+    let kill = () => {}
+    const killed = new Promise<number>((resolve) => {
+      kill = () => {
+        this.calls.push("kill")
+        resolve(143)
+      }
+    })
+    return { exit: Promise.race([this.script(line), killed]), kill }
   }
   async read(path: string) {
     this.calls.push(`read ${path}`)

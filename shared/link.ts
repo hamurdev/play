@@ -85,7 +85,7 @@ async function decodeFiles(data: string): Promise<Record<string, string | null>>
   return value
 }
 
-function isFileRecord(value: unknown): value is Record<string, string | null> {
+export function isFileRecord(value: unknown): value is Record<string, string | null> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false
   return Object.values(value).every((text) => text === null || typeof text === "string")
 }

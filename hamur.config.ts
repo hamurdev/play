@@ -78,7 +78,7 @@ export default defineConfig(() => ({
   },
   // The preview origins are framed by the page; the page keeps the header through its route rule.
   server: { securityHeaders: { "x-frame-options": false } },
-  cloudflare: { runWorkerFirst: ["/sw.js"] },
+  cloudflare: { runWorkerFirst: ["/sw.js", "/llms.txt"] },
   hooks: {
     "prepare:types": (contexts) => {
       for (const context of [contexts.app, contexts.server, contexts.shared]) {
