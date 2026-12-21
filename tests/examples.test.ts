@@ -55,6 +55,7 @@ test("the list has one entry per folder of examples/ at the release's tag", asyn
   expect(list.examples.map((example) => example.name)).toEqual(folders)
   for (const example of list.examples)
     if (!(`examples/${example.name}/package.json` in files)) expect(example.why).toBeString()
+  expect(runnable).not.toEqual([])
 })
 
 test("the Examples menu has one item per entry", async () => {

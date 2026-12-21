@@ -41,9 +41,10 @@ export async function exampleFolders(clone: string): Promise<string[]> {
 
 async function filesOf(dir: string): Promise<Record<string, string>> {
   const files: Record<string, string> = {}
-  const glob = new Bun.Glob("{README.md,**/package.json,**/hamur.config.{ts,mts,js,mjs}}")
-  for await (const path of glob.scan({ cwd: dir, onlyFiles: true }))
-    files[path] = await Bun.file(join(dir, path)).text()
+  // One scan each: Bun.Glob finds nothing for a brace whose alternatives hold `**/`.
+  for (const pattern of ["README.md", "**/package.json", "**/hamur.config.{ts,mts,js,mjs}"])
+    for await (const path of new Bun.Glob(pattern).scan({ cwd: dir, onlyFiles: true }))
+      files[path] = await Bun.file(join(dir, path)).text()
   return files
 }
 
