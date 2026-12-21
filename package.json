@@ -7,7 +7,7 @@
     "build": "hamur build . --preset cloudflare",
     "check": "bun fmt --check . && hamur typecheck && bun test ./shared ./server ./scripts && bun test --timeout 2000 ./app/workbench",
     "snapshot": "bun scripts/snapshot.ts",
-    "postinstall": "hamur typegen && bun scripts/runtime.ts"
+    "postinstall": "bun scripts/examples.ts --if-missing && hamur typegen && bun scripts/runtime.ts"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",

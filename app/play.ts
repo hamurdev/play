@@ -2,6 +2,8 @@ import { island, useHead, useSeoMeta } from "@hamur/adapter-html"
 import { useSchemaOrg } from "@hamur/seo/html"
 import { defineSoftwareApp } from "@hamur/seo/schema"
 import pkg from "../package.json"
+import list from "../shared/examples.json"
+import type { ExampleList } from "../shared/examples.ts"
 import { FRAMEWORKS } from "../shared/frameworks.ts"
 import type { GitHubSource } from "../shared/github.ts"
 import { DESCRIPTION } from "../shared/site.ts"
@@ -43,5 +45,12 @@ export function playPage({
     script: [{ innerHTML: applySavedSizes }],
   })
   return `<noscript><p class="mx-auto my-12 max-w-xl px-4">The playground runs Bun and hamur dev inside this page, which needs JavaScript. The Hamur docs are at <a href="https://hamur.dev">hamur.dev</a>.</p></noscript>
-${island(Workbench, { version: pkg.dependencies.hamur, frameworks: [...FRAMEWORKS], framework, notes, ...(github ? { github } : {}) })}`
+${island(Workbench, {
+  version: pkg.dependencies.hamur,
+  frameworks: [...FRAMEWORKS],
+  framework,
+  examples: (list as ExampleList).examples,
+  notes,
+  ...(github ? { github } : {}),
+})}`
 }

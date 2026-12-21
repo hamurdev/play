@@ -4,6 +4,14 @@ export const OMIT = ["test/", "AGENTS.md", "CLAUDE.md", ".vscode/"] as const
 export const isOmitted = (path: string): boolean =>
   OMIT.some((entry) => (entry.endsWith("/") ? path.startsWith(entry) : path === entry))
 
+/** The `hamur` that `package.json` pins; refused unless it is one exact release. */
+export function pinnedHamur(pkg: { dependencies?: Record<string, string> }): string {
+  const pinned = pkg.dependencies?.hamur ?? ""
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(pinned))
+    throw new Error(`package.json pins hamur at "${pinned}"; the playground runs one exact release`)
+  return pinned
+}
+
 const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] as const
 
 /** `package.json` with `hamur` and every `@hamur/*` it lists at exactly `version`, where `hamur init` may have written a range. */

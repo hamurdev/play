@@ -1,6 +1,7 @@
 import { defineIsland } from "@hamur/adapter-html"
 import { Icon } from "@hamur/icon/html"
 import { BOOT_STEPS, STEP_LABELS } from "../../shared/boot.ts"
+import type { Example } from "../../shared/examples.ts"
 import type { GitHubSource } from "../../shared/github.ts"
 import { escapeHtml } from "../../shared/html.ts"
 import { FILE_KINDS, type FileKind } from "../../shared/tree.ts"
@@ -12,6 +13,7 @@ export interface WorkbenchProps {
   version: string
   frameworks: string[]
   framework: string
+  examples: Example[]
   notes: string[]
   github?: GitHubSource
 }
@@ -58,6 +60,48 @@ const appItem = () =>
 const frameworkItem = (name: string) =>
   `<hamur-select-item value="${escapeHtml(name)}" class="${MENU_ITEM}"><hamur-select-item-indicator class="flex size-4 items-center justify-center">${icon("check")}</hamur-select-item-indicator><hamur-select-item-text>${escapeHtml(name)}</hamur-select-item-text></hamur-select-item>`
 
+const GROUP_LABEL = "block px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground"
+
+const exampleItem = ({ name, framework, description, url, source, why }: Example) => {
+  const runs = why === undefined
+  const line = why ?? description
+  // `external` loads the page anew: a client navigation would boot a second runtime in this document.
+  const link = runs
+    ? `href="${escapeHtml(url)}" rel="external"`
+    : `href="${escapeHtml(source)}" target="_blank" rel="external noreferrer"`
+  return `<hamur-menu-link-item close-on-click class="contents"><a ${link} data-example="${escapeHtml(name)}" data-runs="${runs}" class="grid cursor-default grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-sm px-2 py-1.5 outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"><span class="truncate font-mono text-xs">${escapeHtml(name)}</span><span class="flex items-center gap-1.5 text-xs text-muted-foreground">${escapeHtml(framework)}${runs ? "" : icon("arrow-up-right", "size-3.5")}</span><span title="${escapeHtml(line)}" class="col-span-2 truncate text-xs text-muted-foreground empty:hidden">${escapeHtml(line)}</span></a></hamur-menu-link-item>`
+}
+
+const exampleGroup = (label: string, examples: Example[]) =>
+  examples.length
+    ? `<hamur-menu-group class="block"><hamur-menu-group-label class="${GROUP_LABEL}">${label}</hamur-menu-group-label>${examples.map(exampleItem).join("")}</hamur-menu-group>`
+    : ""
+
+const examplesMenu = (examples: Example[]) => {
+  const items = examples.length
+    ? exampleGroup(
+        "Run here",
+        examples.filter((example) => example.why === undefined),
+      ) +
+      exampleGroup(
+        "On GitHub only",
+        examples.filter((example) => example.why !== undefined),
+      )
+    : `<hamur-menu-item disabled class="${MENU_ITEM} text-muted-foreground">No examples in this build</hamur-menu-item>`
+  return `<hamur-menu data-examples class="contents">
+          <hamur-menu-trigger>${button(`${icon("book-open")}<span class="max-sm:sr-only">Examples</span>`, {
+            bare: true,
+            variant: "ghost",
+            small: true,
+          })}</hamur-menu-trigger>
+          <hamur-menu-portal keep-mounted container="[data-layer]">
+            <hamur-menu-positioner data-examples-positioner class="z-50 outline-none">
+              <hamur-menu-popup class="${MENU_POPUP} max-h-[min(70dvh,32rem)] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto">${items}</hamur-menu-popup>
+            </hamur-menu-positioner>
+          </hamur-menu-portal>
+        </hamur-menu>`
+}
+
 const BADGE_PARTS: Record<Badge, [icon: string, iconClass: string, shown: string]> = {
   starting: ["loader-circle", "size-3.5 animate-spin", "group-data-[status=starting]/status:inline-flex"],
   installing: ["loader-circle", "size-3.5 animate-spin", "group-data-[status=installing]/status:inline-flex"],
@@ -89,6 +133,7 @@ export default defineIsland<WorkbenchProps>({
     version,
     frameworks,
     framework,
+    examples,
   }) => `<div data-play data-view="code" class="flex h-dvh flex-col bg-background font-sans text-[13px] text-foreground antialiased">
   <hamur-splitter data-layout="page" class="flex min-h-0 flex-1">
     <hamur-splitter-panel value="code" aria-label="Code" default-size="55" min-size="30" class="${PANEL} flex-[var(--size-page-code,55_1_0px)] max-lg:in-data-[view=preview]:hidden">
@@ -109,6 +154,7 @@ export default defineIsland<WorkbenchProps>({
             .map(frameworkItem)
             .join("")}</hamur-select-list></hamur-select-popup></hamur-select-positioner></hamur-select-portal>
         </hamur-select>
+        ${examplesMenu(examples)}
         <span data-status="starting" role="status" class="group/status inline-flex h-6 shrink-0 items-center rounded-md border px-2 text-xs text-muted-foreground max-sm:hidden">${(Object.keys(BADGES) as Badge[]).map(badge).join("")}</span>
         <span class="flex-1"></span>
         ${viewSwitch()}

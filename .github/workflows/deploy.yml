@@ -42,7 +42,11 @@ jobs:
           path: |
             public/base
             public/deps
-          key: snapshots-${{ hashFiles('bun.lock', 'patches/**', 'scripts/**', 'shared/frameworks.ts') }}
+            shared/examples.json
+          key: snapshots-${{ hashFiles('bun.lock', 'patches/**', 'scripts/**', 'shared/frameworks.ts', 'shared/examples.ts') }}
+      - name: Make the example list
+        if: steps.snapshots.outputs.cache-hit != 'true'
+        run: bun scripts/examples.ts
       - name: Make the base projects and package snapshots
         if: steps.snapshots.outputs.cache-hit != 'true'
         run: bun scripts/snapshot.ts
