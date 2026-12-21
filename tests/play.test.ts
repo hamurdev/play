@@ -174,6 +174,7 @@ async function report(tab: Tab, label: string, error: unknown): Promise<void> {
   if (answers)
     lines.push(
       `Preview iframe src: ${await read(tab.evaluate<string>('document.querySelector("iframe[data-preview]")?.src ?? "(no iframe)"'))}`,
+      `Preview address: ${await read(tab.evaluate<string>(FIELD_PATH))}`,
       `Status: ${await read(tab.evaluate<string>(STATUS))}`,
       `Confirm dialog: ${await read(tab.evaluate<string>(DIALOG))}`,
       `Draft records: ${await read(tab.evaluate<string>(DRAFT_KEYS))}`,
@@ -999,4 +1000,45 @@ test.skipIf(!executable)(
     }
   },
   900_000,
+)
+
+test.skipIf(!executable)(
+  "a command typed under Output runs in the project, and the page it adds renders in the preview",
+  async () => {
+    chrome = await launchChrome(executable!)
+    const tab = await chrome.open(1440, 900)
+    try {
+      await tab.navigate(url("/"))
+      await until("the boot did not reach ready", () => tab.evaluate<boolean>(READY), 480_000)
+      await tab.click("[data-command-line]")
+      await tab.insertText("bunx hamur add page team")
+      await tab.press("Enter")
+      await until("the command added no row for its page", async () =>
+        (await tab.evaluate<string[]>(ROWS)).includes("app/pages/team.ts") ? true : undefined,
+      )
+      expect(await tab.evaluate<string>(OUTPUT)).toContain("$ bunx hamur add page team")
+      await previewText(tab, "/team", "")
+      await until("the preview did not render /team", async () => {
+        const h1 = await tab.evaluateInFrame<string>(isPreview, 'document.querySelector("h1")?.textContent ?? ""')
+        if (h1 === "Team") return true
+        await tab.click("[data-reload]")
+        await Bun.sleep(3000)
+        return undefined
+      })
+      expect(await tab.evaluate<string>(FIELD_PATH)).toBe("/team")
+    } catch (error) {
+      await report(tab, "command", error).catch((failure: unknown) =>
+        console.error(`The report failed too: ${message(failure)}`),
+      )
+      throw error
+    } finally {
+      await tab
+        .screenshot()
+        .then((png) => Bun.write(`${RESULTS}/play-command.png`, png))
+        .catch(() => {})
+      await chrome?.close()
+      chrome = undefined
+    }
+  },
+  600_000,
 )

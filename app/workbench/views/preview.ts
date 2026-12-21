@@ -1,4 +1,5 @@
 import { navigatedPath } from "../../../shared/preview.ts"
+import { PendingAddress } from "../address.ts"
 import type { Store } from "../store.ts"
 
 type Valued = HTMLElement & { value: unknown }
@@ -13,6 +14,7 @@ export class PreviewView {
   readonly #frame: HTMLIFrameElement
   readonly #path: HTMLInputElement
   readonly #stage: HTMLElement
+  readonly #pending = new PendingAddress()
   #current = "/"
 
   constructor(
@@ -50,8 +52,15 @@ export class PreviewView {
       const { source, data } = event as MessageEvent
       if (source !== null && source === this.#frame.contentWindow) {
         const path = navigatedPath(data)
-        if (path !== undefined) this.#follow(path)
+        if (path !== undefined && this.#pending.reported(path)) this.#follow(path)
       }
+    })
+    on(this.#frame, "load", () => {
+      const next = this.#pending.loaded()
+      if (!next) return
+      if ("follow" in next) return this.#follow(next.follow)
+      const src = this.url(next.retry)
+      if (src !== undefined) this.#frame.src = src
     })
   }
 
@@ -74,6 +83,7 @@ export class PreviewView {
     const target = path.startsWith("/") ? path : `/${path}`
     const src = this.url(target)
     if (src === undefined) return
+    this.#pending.ask(target)
     this.#follow(target)
     this.#frame.src = src
   }
