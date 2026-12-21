@@ -373,7 +373,9 @@ export function startWorkbench(
     if (panel === "preview") saveAll()
   }
 
-  for (const positioner of root.querySelectorAll<Positioner>("[data-share-positioner], [data-row-positioner]")) {
+  for (const positioner of root.querySelectorAll<Positioner>(
+    "[data-share-positioner], [data-row-positioner], [data-examples-positioner]",
+  )) {
     positioner.align = positioner.matches("[data-share-positioner]") ? "end" : "start"
     positioner.sideOffset = 4
   }

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { FRAMEWORKS } from "../shared/frameworks.ts"
 import { LOCKFILES } from "../shared/project.ts"
-import { pinHamur, readBase } from "./base.ts"
+import { pinHamur, pinnedHamur, readBase } from "./base.ts"
 
 const root = join(import.meta.dir, "..")
 const baseDir = join(root, "public", "base")
@@ -149,9 +149,7 @@ function fail(message: string): never {
 }
 
 const pkg = (await Bun.file(join(root, "package.json")).json()) as { dependencies?: Record<string, string> }
-const pinned = pkg.dependencies?.hamur ?? ""
-if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(pinned))
-  fail(`package.json pins hamur at "${pinned}"; the playground runs one exact release`)
+const pinned = pinnedHamur(pkg)
 
 await rm(baseDir, { recursive: true, force: true })
 await rm(depsDir, { recursive: true, force: true })

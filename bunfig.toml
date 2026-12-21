@@ -12,6 +12,7 @@ ignorePatterns = [
   "public/assets/",
   "public/vendor/",
   "public/sw.js",
+  "shared/examples.json",
   "patches/",
 ]
 
