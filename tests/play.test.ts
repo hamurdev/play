@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test"
 import { createPage, setup, url } from "hamur/test"
 import { LAYOUT_KEY } from "../app/workbench/layout.ts"
+import type { Mark } from "../app/workbench/marks.ts"
 import type { TransformCacheReport } from "../app/workbench/session.ts"
 import { GITHUB_API, importError } from "../shared/github.ts"
 import { isShown } from "../shared/project.ts"
@@ -688,6 +689,43 @@ async function playground(
   )
   return link
 }
+
+/** Prints the marks of a start, ms since the page spawned `hamur dev`, in the order they happened. */
+function printMarks(visit: number, marks: Mark[]): void {
+  const spawned = marks.find((mark) => mark.label === "page-dev-spawn")?.at ?? 0
+  console.log(`marks (visit ${visit}), ms since the dev spawn:`)
+  for (const { label, at, from, detail } of marks.toSorted((a, b) => a.at - b.at))
+    console.log(`  ${String(at - spawned).padStart(7)}  [${from}] ${label}${detail ? ` ${detail}` : ""}`)
+}
+
+test.skipIf(!executable)(
+  "a first visit under ?timing prints what happens from the dev spawn to the preview's first load",
+  async () => {
+    for (const visit of [1, 2]) {
+      chrome = await launchChrome(executable!)
+      const tab = await chrome.open(1440, 900)
+      try {
+        await tab.navigate(url("/?timing"))
+        await until("the boot did not reach ready", () => tab.evaluate<boolean>(READY), 480_000)
+        // Hamur's warmup requests and their answers end after the preview's first load.
+        await Bun.sleep(3000)
+      } catch (error) {
+        await report(tab, `marks-${visit}`, error).catch((failure: unknown) =>
+          console.error(`The report failed too: ${message(failure)}`),
+        )
+        throw error
+      } finally {
+        await tab
+          .evaluate<Mark[]>("globalThis.playMarks ?? []")
+          .then((marks) => printMarks(visit, marks))
+          .catch((failure: unknown) => console.error(`The marks could not be read: ${message(failure)}`))
+        await chrome.close()
+        chrome = undefined
+      }
+    }
+  },
+  600_000,
+)
 
 test("the server renders the asked framework, the pinned hamur and the base project's preload, and points at llms.txt", async () => {
   const pkg = (await Bun.file(`${import.meta.dir}/../package.json`).json()) as { dependencies: Record<string, string> }

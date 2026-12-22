@@ -6,6 +6,7 @@ import { WORKSPACE_RANGE_HINT, WORKSPACE_RANGE_REFUSED } from "../../shared/work
 import { describeError } from "./act.ts"
 import { devCommand } from "./apps.ts"
 import { DevLife, type DevProcess } from "./boot.ts"
+import { mark, markedOutput, TIMING } from "./marks.ts"
 
 export const APP_DIR = "/home/user/app"
 const TRANSFORM_CACHE_STATS = "/tmp/vivari-transform-cache"
@@ -143,9 +144,11 @@ export class Session implements Runtime {
     const command = await devCommand(app, (path) => this.vivari.fs.exists(`${APP_DIR}/${path}`))
     const life = new DevLife()
     const stop = this.vivari.on("server-ready", (port, url) => {
+      mark("page-server-ready", String(port))
       if (port === DEV_PORT) life.set({ kind: "ready", url })
     })
     write(command.line)
+    mark("page-dev-spawn")
     let spawned: VivariProcess
     try {
       spawned = await this.vivari.spawn("bun", command.argv, {
@@ -157,7 +160,7 @@ export class Session implements Runtime {
       return life
     }
     const dev = (this.#dev = { process: spawned, life })
-    pipe("hamur dev", spawned, write)
+    pipe("hamur dev", spawned, TIMING ? markedOutput(write) : write)
     spawned.exit
       .catch((error: unknown) => {
         const line = `[play] hamur dev: ${describeError(error)}`
