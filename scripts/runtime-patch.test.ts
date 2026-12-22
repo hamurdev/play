@@ -631,12 +631,22 @@ describe("the runtime's client build cache", () => {
   const cacheDir = (dir: string) => join(dir, "node_modules/.cache/vivari/client")
   const entries = (dir: string) => (nodeFs.existsSync(cacheDir(dir)) ? nodeFs.readdirSync(cacheDir(dir)) : [])
 
-  /** One start of the page server over the files of `dir`, with a build that puts each file's text in the bundle. */
-  function start(dir: string, cwd = dir) {
+  /** One start of the page server over the files of `dir`, with a build that puts each file's text in the bundle; `learn` runs for each module the plugins are asked again. */
+  function start(dir: string, cwd = dir, learn: () => Promise<unknown> = () => Bun.sleep(1)) {
     const read = (path: string) => nodeFs.readFileSync(join(dir, path), "utf8")
     const watchers: (() => void)[] = []
+    const learned: string[] = []
     let builds = 0
-    const build = async () => {
+    const build = async (options: Record<symbol, unknown>) => {
+      const hot = options[HMR_BUILD] as true | { learned: string[]; wanted(): boolean }
+      if (hot !== true) {
+        for (const path of hot.learned) {
+          if (!hot.wanted()) return
+          learned.push(path)
+          await learn()
+        }
+        return
+      }
       builds++
       const defs = SOURCES.map((path) => ({
         id: join(dir, path),
@@ -657,7 +667,7 @@ describe("the runtime's client build cache", () => {
             hash: Bun.hash(code).toString(16),
             text: async () => code,
             sourcemap: { text: async () => JSON.stringify(map) },
-            [HMR_BUILD]: { entry: SOURCES[0], defs },
+            [HMR_BUILD]: { entry: SOURCES[0], defs, learned: SOURCES },
           },
         ],
       }
@@ -682,7 +692,7 @@ describe("the runtime's client build cache", () => {
       /src="([^"]+)"/.exec(
         await (await server.serve({ index: join(dir, INDEX) }, { development: true, hmr: true })).text(),
       )![1]!
-    return { server, serve, builds: () => builds, changed: () => watchers.forEach((listener) => listener()) }
+    return { server, serve, learned, builds: () => builds, changed: () => watchers.forEach((listener) => listener()) }
   }
 
   /** A project whose first start stored its build. */
@@ -703,14 +713,17 @@ describe("the runtime's client build cache", () => {
     expect(await second.server.asset(url)!.text()).toBe(code)
   })
 
-  test("the build behind a stored answer runs once and sends the open page nothing", async () => {
+  test("behind a stored answer the plugins learn its modules again, with no build", async () => {
     const { dir } = await stored()
     const second = start(dir)
     const sent = connectTo(second.server, `/_bun/hmr?script=${encodeURIComponent(await second.serve())}`)
-    await until("no build ran behind the answer", () => second.builds() === 1)
+    await until("the plugins were not asked", () => second.learned.length > 0)
+    second.changed()
+    await until("the plugins did not learn every module", () => second.learned.length === SOURCES.length)
     await Bun.sleep(50)
     await second.serve()
-    expect(second.builds()).toBe(1)
+    expect(second.learned).toEqual(SOURCES)
+    expect(second.builds()).toBe(0)
     expect(sent).toEqual([])
     expect(entries(dir)).toHaveLength(1)
   })
@@ -747,12 +760,11 @@ describe("the runtime's client build cache", () => {
     expect(second.builds()).toBe(0)
   })
 
-  test("an edit after a stored answer rebuilds, reaches the open socket and is not stored", async () => {
+  test("an edit right after a stored answer is built in place of the learning, reaches the open socket and is not stored", async () => {
     const { dir } = await stored()
     const second = start(dir)
     const sent = connectTo(second.server, `/_bun/hmr?script=${encodeURIComponent(await second.serve())}`)
-    await Bun.sleep(5)
-    await Bun.write(join(dir, "app/page.ts"), 'exports.title = "Edited";')
+    nodeFs.writeFileSync(join(dir, "app/page.ts"), 'exports.title = "Edited";')
     second.changed()
     await until("the edit did not reach the socket", () => sent.length > 0)
     expect(sent).toEqual([
@@ -765,7 +777,26 @@ describe("the runtime's client build cache", () => {
     ])
     expect(await second.server.asset(sent[0]!.url!)!.text()).toContain('exports.title = "Edited";')
     await Bun.sleep(50)
+    expect(second.builds()).toBe(1)
+    expect(second.learned).toEqual([])
     expect(entries(dir)).toHaveLength(1)
+  })
+
+  test("an edit while the plugins learn waits for the module they are at and no other", async () => {
+    const { dir } = await stored()
+    const module = Promise.withResolvers<void>()
+    const second = start(dir, dir, () => module.promise)
+    const sent = connectTo(second.server, `/_bun/hmr?script=${encodeURIComponent(await second.serve())}`)
+    await until("the plugins were not asked", () => second.learned.length === 1)
+    await Bun.write(join(dir, "app/page.ts"), 'exports.title = "Edited";')
+    second.changed()
+    await Bun.sleep(20)
+    expect(second.builds()).toBe(0)
+    module.resolve()
+    await until("the edit did not reach the socket", () => sent.length > 0)
+    expect(sent.map(({ files }) => files)).toEqual([["app/page.ts"]])
+    expect(second.learned).toEqual([SOURCES[0]!])
+    expect(second.builds()).toBe(1)
   })
 
   test.each<[string, (file: string, dir: string) => unknown]>([
@@ -1079,12 +1110,13 @@ return { normalizeBuildOptions };`,
 describe("the runtime's Bun.build bindings", () => {
   const { createBunBuild, transformCacheStats: buildCache } = new Function(
     "BUN_REVISION",
-    `${["../runtime/node/vendor/es-module-lexer.js", "../runtime/esm.js", "../runtime/transform-cache.js", "../runtime/builtins/bun-hash.js"].map(region).join("\n")}
-${between("//#region ../runtime/builtins/bun-build.js\n", "const LIVE_RELOAD_CLIENT")}
+    "refreshTransform",
+    `${["../runtime/node/vendor/es-module-lexer.js", "../runtime/esm.js", "../runtime/transform-cache.js", "../runtime/builtins/bun-hash.js", "../runtime/builtins/bun-hmr.js"].map(region).join("\n")}
+${between("//#region ../runtime/builtins/bun-build.js\n", "const LIVE_RELOAD_CLIENT").replace(/import\("\.\/acorn-[^"]+"\)/, "Promise.resolve({ n: { Parser: {} } })")}
 return { createBunBuild, transformCacheStats };`,
-  )(BUN_REVISION) as {
+  )(BUN_REVISION, () => null) as {
     createBunBuild: (host: Record<string, unknown>) => {
-      build(options: Record<string, unknown>): Promise<{
+      build(options: Record<string | symbol, unknown>): Promise<{
         success: boolean
         logs: { message: string }[]
         outputs: { text(): Promise<string> }[]
@@ -1192,5 +1224,54 @@ return { createBunBuild, transformCacheStats };`,
         'import { text } from "./text.js";\nimport { value } from "./value.js";\nexport const seen = [text, value];',
     })
     expect((await run(dir)).seen).toEqual([script, 1])
+  })
+
+  test("the plugins are asked again what a page's build asked them, until nobody wants it", async () => {
+    const dir = await project({
+      ...UI,
+      "entry.js": 'import "./watched.js";\nimport "virtual:data";\nimport "ui";\nimport "ui/reader";',
+      "watched.js": "export {};",
+    })
+    const system = moduleSystem(dir)
+    const { build } = createBunBuild({
+      lazy: (name: string) => (name === "path" ? nodePath : nodeFs),
+      process: { cwd: () => dir },
+      warn: () => {},
+      resolveFrom: (spec: string, fromDir: string, conditions?: string[]) =>
+        system.resolveFilename(spec, fromDir, conditions),
+    })
+    const asked: string[] = []
+    const plugin: Bun.BunPlugin = {
+      name: "asked",
+      setup(build) {
+        build.onStart(() => void asked.push("start"))
+        build.onResolve({ filter: /^virtual:/ }, ({ path }) => {
+          asked.push(`resolve ${path}`)
+          return { path: "data", namespace: "virtual" }
+        })
+        build.onLoad({ filter: /^data$/, namespace: "virtual" }, async () => {
+          asked.push("load data")
+          return { contents: "export const data = 1;", loader: "js" }
+        })
+        build.onLoad({ filter: /.*/, namespace: "file" }, ({ path }) => {
+          asked.push(`load ${basename(path)}`)
+          return path.endsWith("/reader.js") ? { contents: "export const read = 1;", loader: "js" } : undefined
+        })
+      },
+    }
+    const options = { entrypoints: [join(dir, "entry.js")], plugins: [plugin] }
+    const { logs, outputs } = await build({ ...options, [HMR_BUILD]: true })
+    expect(logs.map((log) => log.message)).toEqual([])
+    const { learned } = (outputs[0] as unknown as Record<symbol, { learned: unknown[] }>)[HMR_BUILD]!
+    expect(asked).toContain("load index.js")
+
+    const again = async (wanted: () => boolean) => {
+      asked.length = 0
+      await build({ ...options, [HMR_BUILD]: { learned, wanted } })
+      return asked
+    }
+    const every = ["start", "load entry.js", "load watched.js", "resolve virtual:data", "load data", "load reader.js"]
+    expect(await again(() => true)).toEqual(every)
+    expect(await again(() => asked.length < 3)).toEqual(every.slice(0, 3))
   })
 })
