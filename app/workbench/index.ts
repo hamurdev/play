@@ -32,7 +32,6 @@ import {
   type DraftRecord,
 } from "./drafts.ts"
 import { Layout, type Sizes } from "./layout.ts"
-import { CLIENT_BUILD, CLIENT_BUILD_FILE, markHamur, TIMING } from "./marks.ts"
 import { Project, type ProjectEvents } from "./project.ts"
 import { RuntimeQueue } from "./queue.ts"
 import { Session } from "./session.ts"
@@ -521,10 +520,6 @@ export function startWorkbench(
     depsStep.dataset.transformCache = String((await session!.transformCache()).entries)
     signal.throwIfAborted()
     Object.assign(depsStep, { transformCache: () => session?.transformCache() })
-    if (TIMING) {
-      await session!.vivari.fs.writeFile(CLIENT_BUILD_FILE, CLIENT_BUILD)
-      await markHamur(session!)
-    }
 
     detach = session!.vivari.attachPreview(preview.frame)
     enable("[data-share]")

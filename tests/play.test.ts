@@ -1,7 +1,6 @@
 import { afterAll, expect, test } from "bun:test"
 import { createPage, setup, url } from "hamur/test"
 import { LAYOUT_KEY } from "../app/workbench/layout.ts"
-import type { Mark } from "../app/workbench/marks.ts"
 import type { TransformCacheReport } from "../app/workbench/session.ts"
 import { GITHUB_API, importError } from "../shared/github.ts"
 import { isShown } from "../shared/project.ts"
@@ -689,81 +688,6 @@ async function playground(
   )
   return link
 }
-
-/** What the runtime's page server reports of a page's first build; the times are ms. */
-interface ClientBuild {
-  total: number
-  parts: Record<string, number>
-  counts: Record<string, number>
-  lookup?: Record<string, unknown> & { parts: Record<string, number> }
-}
-
-/** Prints the marks of a start, ms since the page spawned `hamur dev`, in the order they happened. */
-function printMarks(visit: string, marks: Mark[]): void {
-  const spawned = marks.find((mark) => mark.label === "page-dev-spawn")?.at ?? 0
-  const sorted = marks.toSorted((a, b) => a.at - b.at)
-  console.log(`marks (${visit}), ms since the dev spawn:`)
-  for (const { label, at, from, detail } of sorted)
-    console.log(`  ${String(at - spawned).padStart(7)}  [${from}] ${label}${detail ? ` ${detail}` : ""}`)
-}
-
-/** Prints the time from `Local:` to the first `GET /` logged, then the parts of the client build, the longest first. */
-function printClientBuild(visit: string, marks: Mark[]): void {
-  const output = (text: string) => marks.find(({ label, detail }) => label === "output" && detail?.includes(text))?.at
-  const local = output("Local:")
-  const answered = output("GET / ")
-  console.log(`client build (${visit}): Local: to GET / ${local && answered ? answered - local : "-"} ms`)
-  const list = (values: Record<string, number>, unit: string) =>
-    Object.entries(values)
-      .toSorted(([, a], [, b]) => b - a)
-      .map(([name, value]) => `${name} ${value}${unit}`)
-      .join(", ")
-  for (const { detail } of marks.filter(({ label }) => label === "client-build")) {
-    const { total, parts, counts, lookup } = JSON.parse(detail!) as ClientBuild
-    console.log(`client build (${visit}): ${total} ms: ${list(parts, " ms")}`)
-    console.log(`client build (${visit}): ${list(counts, "")}`)
-    if (!lookup) continue
-    const { parts: steps, ...found } = lookup
-    console.log(`client build (${visit}): the stored build: ${list(steps, " ms")}; ${JSON.stringify(found)}`)
-  }
-}
-
-const CLIENT_BUILDS = ["today", "cache", "stored"]
-const TIMED_VISITS = ["html", "html", "react", "angular"].flatMap((framework, round) =>
-  CLIENT_BUILDS.map((mode) => ({ framework, mode, visit: `${framework} ${round + 1}, ${mode}` })),
-)
-
-test.skipIf(!executable)(
-  "a first visit under ?timing prints what happens from the dev spawn to the preview's first load",
-  async () => {
-    for (const { framework, mode, visit } of TIMED_VISITS) {
-      chrome = await launchChrome(executable!)
-      const tab = await chrome.open(1440, 900)
-      try {
-        await tab.navigate(url(`/?framework=${framework}&timing=${mode}`))
-        await until("the boot did not reach ready", () => tab.evaluate<boolean>(READY), 240_000)
-        // Hamur's warmup requests and their answers end after the preview's first load.
-        await Bun.sleep(3000)
-      } catch (error) {
-        await report(tab, `marks-${visit.replace(/\W+/g, "-")}`, error).catch((failure: unknown) =>
-          console.error(`The report failed too: ${message(failure)}`),
-        )
-        throw error
-      } finally {
-        await tab
-          .evaluate<Mark[]>("globalThis.playMarks ?? []")
-          .then((marks) => {
-            if (mode === "today") printMarks(visit, marks)
-            printClientBuild(visit, marks)
-          })
-          .catch((failure: unknown) => console.error(`The marks could not be read: ${message(failure)}`))
-        await chrome.close()
-        chrome = undefined
-      }
-    }
-  },
-  1_200_000,
-)
 
 test("the server renders the asked framework, the pinned hamur and the base project's preload, and points at llms.txt", async () => {
   const pkg = (await Bun.file(`${import.meta.dir}/../package.json`).json()) as { dependencies: Record<string, string> }

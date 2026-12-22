@@ -1,6 +1,5 @@
 import { navigatedPath } from "../../../shared/preview.ts"
 import { PendingAddress } from "../address.ts"
-import { mark } from "../marks.ts"
 import type { Store } from "../store.ts"
 
 type Valued = HTMLElement & { value: unknown }
@@ -57,7 +56,6 @@ export class PreviewView {
       }
     })
     on(this.#frame, "load", () => {
-      mark("page-frame-load")
       const next = this.#pending.loaded()
       if (!next) return
       if ("follow" in next) return this.#follow(next.follow)
@@ -87,7 +85,6 @@ export class PreviewView {
     if (src === undefined) return
     this.#pending.ask(target)
     this.#follow(target)
-    mark("page-frame-src", target)
     this.#frame.src = src
   }
 
