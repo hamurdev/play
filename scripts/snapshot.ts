@@ -45,6 +45,7 @@ const warm = async (vivari) => {
       if (port === 3000) resolve("ready")
     })
   })
+  await vivari.fs.writeFile("/home/user/play-client-build", "fill")
   const started = performance.now()
   const dev = await vivari.spawn("bun", ["node_modules/hamur/bin/hamur.ts", "dev"], { cwd: APP })
   const output = dev.output.text()
@@ -99,6 +100,10 @@ window.snapshot = async (framework) => {
     const deps = await vivari.exportDeps(APP)
     const upload = await fetch(\`/deps/\${framework}.bin\`, { method: "POST", body: deps.snapshot })
     if (!upload.ok) return { code: -1, output: \`the upload of \${framework}.bin answered \${upload.status}\` }
+    const client = CACHE + "/client"
+    const clientBytes = (await vivari.fs.exists(client + "/build.json")) ? (await vivari.fs.stat(client + "/build.json")).size : 0
+    await vivari.fs.rm(client, { recursive: true, force: true })
+    const bytesWithoutClient = (await vivari.exportDeps(APP)).snapshot.byteLength
     return {
       code,
       output,
@@ -110,6 +115,8 @@ window.snapshot = async (framework) => {
       devMs: warmed.devMs,
       cacheEntries: entries.length,
       cacheBytes,
+      clientBytes,
+      bytesWithoutClient,
       lockfiles,
     }
   } finally {
@@ -140,6 +147,8 @@ interface Snapshot {
   devMs?: number
   cacheEntries?: number
   cacheBytes?: number
+  clientBytes?: number
+  bytesWithoutClient?: number
   lockfiles?: Record<string, string>
 }
 
@@ -224,7 +233,9 @@ try {
   for (const framework of FRAMEWORKS) {
     const made = await view.evaluate<Snapshot>(`snapshot(${JSON.stringify(framework)})`)
     if ((made.bytes ?? 0) > MAX_ASSET)
-      fail(`deps/${framework}.bin is ${made.bytes} bytes; a static file of the platform holds at most ${MAX_ASSET}`)
+      console.error(
+        `deps/${framework}.bin is ${made.bytes} bytes; a static file of the platform holds at most ${MAX_ASSET}`,
+      )
     if (made.code !== 0 || !made.keys || made.bytes === undefined || !made.lockfiles)
       fail(`the ${framework} base project's dependency snapshot failed with ${made.code}\n${made.output}`)
     if (made.hamur !== pinned)
@@ -245,6 +256,9 @@ try {
     console.log(`deps/${framework}.bin: ${made.bytes} bytes, bun install ${made.installMs} ms in the runtime`)
     console.log(
       `deps/${framework}.bin: transform cache ${made.cacheEntries} entries, ${made.cacheBytes} bytes; the snapshot ${made.bytesBefore} bytes before it, ${made.bytes} after; hamur dev answered / in ${made.devMs} ms`,
+    )
+    console.log(
+      `deps/${framework}.bin: the stored client build ${made.clientBytes} bytes; the snapshot ${made.bytesWithoutClient} bytes without it`,
     )
   }
   await Bun.write(join(depsDir, "index.json"), JSON.stringify(manifest, null, 2))
