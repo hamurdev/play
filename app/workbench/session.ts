@@ -33,6 +33,11 @@ export interface TransformCacheProcess {
   bundleLinkMs: number
   bundleLive: number
   bundleLiveMs: number
+  /** The first client build of each page: read from the cache, built, written, and the time until its answer. */
+  clientHits: number
+  clientMisses: number
+  clientWrites: number
+  clientMs: number
 }
 
 export interface TransformCacheReport {

@@ -146,8 +146,8 @@ const DRAFT_KEYS = `new Promise((resolve) => {
   }
 })`
 
-/** Prints the boot steps' times as the status bar shows them, then each runtime process's transform cache, resolution and live-binding counters, a line each. */
-async function printBoot(tab: Tab, label: string): Promise<void> {
+/** Prints the boot steps' times as the status bar shows them, then each runtime process's transform cache, resolution, live-binding and client build counters, a line each. */
+async function printBoot(tab: Tab, label: string): Promise<TransformCacheReport | null> {
   const steps = await tab.evaluate<[string, string | null][]>(
     '[...document.querySelectorAll("[data-step]")].map((step) => [step.dataset.step, step.dataset.ms ?? null])',
   )
@@ -155,12 +155,16 @@ async function printBoot(tab: Tab, label: string): Promise<void> {
   const cache = await tab.evaluate<TransformCacheReport | null>(
     "document.querySelector('[data-step=\"deps\"]')?.transformCache?.() ?? null",
   )
-  if (!cache) return console.log(`transform cache (${label}): no report`)
+  if (!cache) {
+    console.log(`transform cache (${label}): no report`)
+    return null
+  }
   console.log(`transform cache (${label}): ${cache.entries} entries, ${cache.processes.length} processes`)
   for (const run of cache.processes)
     console.log(
-      `transform cache (${label}): pid ${run.pid} ${run.argv}: ${run.hits} hits, ${run.misses} misses, ${run.writes} writes; hash ${run.hashMs} ms, read ${run.readMs} ms, write ${run.writeMs} ms, transform ${run.transformMs} ms; ${run.resolves} resolutions in ${run.resolveMs} ms; live bindings: the loader analysed ${run.linked} modules in ${run.linkMs} ms and compiled ${run.live} live in ${run.liveMs} ms, Bun.build analysed ${run.bundleLinked} in ${run.bundleLinkMs} ms and compiled ${run.bundleLive} live in ${run.bundleLiveMs} ms`,
+      `transform cache (${label}): pid ${run.pid} ${run.argv}: ${run.hits} hits, ${run.misses} misses, ${run.writes} writes; hash ${run.hashMs} ms, read ${run.readMs} ms, write ${run.writeMs} ms, transform ${run.transformMs} ms; ${run.resolves} resolutions in ${run.resolveMs} ms; live bindings: the loader analysed ${run.linked} modules in ${run.linkMs} ms and compiled ${run.live} live in ${run.liveMs} ms, Bun.build analysed ${run.bundleLinked} in ${run.bundleLinkMs} ms and compiled ${run.bundleLive} live in ${run.bundleLiveMs} ms; client build: ${run.clientHits} read, ${run.clientMisses} built, answered in ${run.clientMs} ms`,
     )
+  return cache
 }
 
 /** Prints what the page, its frames and workers did, and keeps it under test-results/ for the run's artifact. */
@@ -661,7 +665,9 @@ async function playground(
     (await previewText('document.querySelector("h1")?.textContent ?? ""')) === EDITED ? true : undefined,
   )
   expect(await previewText("document.documentElement.dataset.playMark")).toBe("kept")
-  await printBoot(tab, `${scheme}, first visit`)
+  const firstVisit = await printBoot(tab, `${scheme}, first visit`)
+  const clientBuilds = firstVisit?.processes.map((run) => ({ read: run.clientHits, built: run.clientMisses }))
+  expect(clientBuilds?.filter(({ read, built }) => read + built > 0)).toEqual([{ read: 1, built: 0 }])
   await previewBar(tab, previewText)
 
   const output = await tab.evaluate<string>(OUTPUT)

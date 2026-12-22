@@ -31,6 +31,8 @@ const between = (from: string, to: string) => {
   const start = worker.indexOf(from)
   return worker.slice(start, worker.indexOf(to, start))
 }
+const region = (name: string) => between(`//#region ${name}\n`, "//#endregion")
+const BUN_REVISION = /const BUN_REVISION = "([^"]+)";/.exec(worker)![1]!
 const HMR_BUILD = Symbol.for("vivari.bun.build.hmr")
 
 interface Socket {
@@ -54,10 +56,19 @@ type Def = { deps: Record<string, string>; file: string; dir: string; fn: (...ar
 const { HMR_RUNTIME, HMR_CLIENT_SOURCE, updateChunk, createHtmlPages } = new Function(
   "HMR_BUILD",
   "contentHash",
-  `${between("//#region ../runtime/builtins/bun-hmr.js", "//#endregion")}
+  "BUN_REVISION",
+  "setTimeout",
+  `${region("../runtime/builtins/bun-hmr.js")}
+${region("../runtime/transform-cache.js")}
 ${between("const LIVE_RELOAD_CLIENT", "//#endregion")}
 return { HMR_RUNTIME, HMR_CLIENT_SOURCE, updateChunk, createHtmlPages };`,
-)(HMR_BUILD, (text: string) => Bun.hash(text).toString(16)) as {
+)(
+  HMR_BUILD,
+  (text: string) => Bun.hash(text).toString(16),
+  BUN_REVISION,
+  // The page server's delays, 50 times shorter.
+  (run: () => void, ms: number) => setTimeout(run, ms / 50),
+) as {
   HMR_RUNTIME: string
   HMR_CLIENT_SOURCE: string
   updateChunk: (update: { entry: string; defs: string[]; files: string[] }) => string
@@ -69,6 +80,25 @@ const startRuntime = new Function(`return ${HMR_RUNTIME}`)() as (
   load: (id: string, reuse?: object) => object,
   entry: string,
 ) => Runtime
+
+type Message = { type: string; entry?: string; url?: string; files?: string[] }
+/** What `server` sends a socket whose page loaded the bundle of `url`. */
+const connectTo = (server: HtmlPages, url?: string) => {
+  const sent: Message[] = []
+  server.addClient(
+    {
+      write: (frame) =>
+        sent.push(
+          JSON.parse(new TextDecoder().decode(frame.subarray(frame[1]! < 126 ? 2 : frame[1] === 126 ? 4 : 10))),
+        ),
+      on() {},
+      end() {},
+      destroy() {},
+    },
+    url,
+  )
+  return sent
+}
 
 const define = (id: string, body: string, deps: Record<string, string> = {}) =>
   `__vv_def(${JSON.stringify(id)}, ${JSON.stringify(deps)}, ${JSON.stringify(id)}, "/app", function (exports, require, module, __filename, __dirname, __vv_hot) { ${body} });`
@@ -229,7 +259,6 @@ describe("the runtime's page server", () => {
   const TICK = "/app/__tick.ts"
   const index = "/app/index.html"
   const mode = { development: true, hmr: true }
-  type Message = { type: string; entry?: string; url?: string; files?: string[] }
 
   /** A page server over in-memory files; `during` runs inside the next build, after it has read the files. */
   function pageServer() {
@@ -282,22 +311,7 @@ describe("the runtime's page server", () => {
       warn: () => {},
     })
     const serve = async () => /src="([^"]+)"/.exec(await (await server.serve({ index }, mode)).text())![1]!
-    const connect = (url?: string) => {
-      const sent: Message[] = []
-      server.addClient(
-        {
-          write: (frame) =>
-            sent.push(
-              JSON.parse(new TextDecoder().decode(frame.subarray(frame[1]! < 126 ? 2 : frame[1] === 126 ? 4 : 10))),
-            ),
-          on() {},
-          end() {},
-          destroy() {},
-        },
-        url,
-      )
-      return sent
-    }
+    const connect = (url?: string) => connectTo(server, url)
     const rebuild = async () => {
       for (const listener of watchers) listener()
       await Bun.sleep(100)
@@ -383,8 +397,6 @@ describe("the runtime's page server", () => {
   })
 })
 
-const BUN_REVISION = /const BUN_REVISION = "([^"]+)";/.exec(worker)![1]!
-const region = (name: string) => between(`//#region ${name}\n`, "//#endregion")
 type Exports = Record<string, unknown>
 type PluginBuild = {
   onLoad(
@@ -591,6 +603,209 @@ describe("the runtime's transform cache", () => {
     expect(transforms).toEqual([join(dir, "node_modules/lib/b.js")])
     expect(instrumented).toHaveLength(2)
     expect(cached(dir)).toHaveLength(1)
+  })
+})
+
+describe("the runtime's client build cache", () => {
+  const INDEX = ".hamur/index.html"
+  const FILES = {
+    "package.json": "{}",
+    [INDEX]: '<html><head></head><body><script type="module" src="./entry.ts"></script></body></html>',
+    ".hamur/entry.ts": 'require("../app/page.ts");',
+    "app/page.ts": 'exports.title = "Home";',
+    "node_modules/lib/index.js": "exports.lib = 1;",
+  }
+  const SOURCES = [".hamur/entry.ts", "app/page.ts", "node_modules/lib/index.js"]
+  const servers: HtmlPages[] = []
+
+  afterEach(() => {
+    for (const server of servers.splice(0)) server.close()
+  })
+
+  const until = async (what: string, done: () => boolean) => {
+    for (let tries = 0; !done(); tries++) {
+      if (tries > 200) throw new Error(what)
+      await Bun.sleep(5)
+    }
+  }
+  const cacheDir = (dir: string) => join(dir, "node_modules/.cache/vivari/client")
+  const entries = (dir: string) => (nodeFs.existsSync(cacheDir(dir)) ? nodeFs.readdirSync(cacheDir(dir)) : [])
+
+  /** One start of the page server over the files of `dir`, with a build that puts each file's text in the bundle. */
+  function start(dir: string, cwd = dir) {
+    const read = (path: string) => nodeFs.readFileSync(join(dir, path), "utf8")
+    const watchers: (() => void)[] = []
+    let builds = 0
+    const build = async () => {
+      builds++
+      const defs = SOURCES.map((path) => ({
+        id: join(dir, path),
+        file: join(dir, path),
+        text: define(path, read(path)),
+      }))
+      const map = { version: 3, sources: SOURCES, sourcesContent: SOURCES.map(read), mappings: "AAAA", names: [] }
+      await Bun.sleep(1)
+      const code = ["var head;", ...defs.map(({ text }) => text), "var tail;", ""].join("\n")
+      return {
+        success: true,
+        logs: [],
+        metafile: { inputs: Object.fromEntries(SOURCES.map((path) => [relative(cwd, join(dir, path)), {}])) },
+        outputs: [
+          {
+            kind: "entry-point",
+            path: relative(cwd, join(dir, "entry.js")),
+            hash: Bun.hash(code).toString(16),
+            text: async () => code,
+            sourcemap: { text: async () => JSON.stringify(map) },
+            [HMR_BUILD]: { entry: SOURCES[0], defs },
+          },
+        ],
+      }
+    }
+    const server = createHtmlPages({
+      build,
+      fs: {
+        ...nodeFs,
+        watch: (_file: string, listener: () => void) => {
+          watchers.push(listener)
+          return { unref() {}, on() {}, close() {} }
+        },
+      },
+      path: nodePath,
+      cwd,
+      bunfig: { dir: cwd, plugins: [], define: {} },
+      loadPlugin: () => undefined,
+      warn: () => {},
+    })
+    servers.push(server)
+    const serve = async () =>
+      /src="([^"]+)"/.exec(
+        await (await server.serve({ index: join(dir, INDEX) }, { development: true, hmr: true })).text(),
+      )![1]!
+    return { server, serve, builds: () => builds, changed: () => watchers.forEach((listener) => listener()) }
+  }
+
+  /** A project whose first start stored its build. */
+  const stored = async (files: Record<string, string> = FILES, app = "") => {
+    const dir = await project(files)
+    const first = start(dir, join(dir, app))
+    const url = await first.serve()
+    await until("the first start stored no build", () => entries(dir).length === 1)
+    return { dir, url, code: await first.server.asset(url)!.text(), file: join(cacheDir(dir), entries(dir)[0]!) }
+  }
+
+  test("a second start with the same files answers with the stored build", async () => {
+    const { dir, url, code, file } = await stored()
+    expect(basename(file)).toMatch(/^[0-9a-f]{16}\.json$/)
+    const second = start(dir)
+    expect(await second.serve()).toBe(url)
+    expect(second.builds()).toBe(0)
+    expect(await second.server.asset(url)!.text()).toBe(code)
+  })
+
+  test("the build behind a stored answer runs once and sends the open page nothing", async () => {
+    const { dir } = await stored()
+    const second = start(dir)
+    const sent = connectTo(second.server, `/_bun/hmr?script=${encodeURIComponent(await second.serve())}`)
+    await until("no build ran behind the answer", () => second.builds() === 1)
+    await Bun.sleep(50)
+    await second.serve()
+    expect(second.builds()).toBe(1)
+    expect(sent).toEqual([])
+    expect(entries(dir)).toHaveLength(1)
+  })
+
+  test.each<[string, (dir: string) => unknown]>([
+    ["changed", (dir) => Bun.write(join(dir, "app/page.ts"), 'exports.title = "Edited";')],
+    ["added", (dir) => Bun.write(join(dir, "app/about.ts"), "")],
+    ["removed", (dir) => rm(join(dir, "README.md"))],
+  ])("a start with one %s project file builds", async (_what, change) => {
+    const { dir } = await stored({ ...FILES, "README.md": "# app" })
+    await change(dir)
+    const second = start(dir)
+    await second.serve()
+    expect(second.builds()).toBe(1)
+  })
+
+  test("a changed file of the workspace outside the app builds", async () => {
+    const files = { ...FILES, "apps/web/package.json": "{}", "packages/ui/index.ts": "" }
+    const { dir } = await stored(files, "apps/web")
+    const same = start(dir, join(dir, "apps/web"))
+    await same.serve()
+    expect(same.builds()).toBe(0)
+    await Bun.write(join(dir, "packages/ui/index.ts"), "export {}")
+    const second = start(dir, join(dir, "apps/web"))
+    await second.serve()
+    expect(second.builds()).toBe(1)
+  })
+
+  test("the file hamur dev probes its watches with is no change", async () => {
+    const { dir } = await stored()
+    for (const path of [".hamur-probe", "app/.hamur-probe"]) await Bun.write(join(dir, path), "")
+    const second = start(dir)
+    await second.serve()
+    expect(second.builds()).toBe(0)
+  })
+
+  test("an edit after a stored answer rebuilds, reaches the open socket and is not stored", async () => {
+    const { dir } = await stored()
+    const second = start(dir)
+    const sent = connectTo(second.server, `/_bun/hmr?script=${encodeURIComponent(await second.serve())}`)
+    await Bun.sleep(5)
+    await Bun.write(join(dir, "app/page.ts"), 'exports.title = "Edited";')
+    second.changed()
+    await until("the edit did not reach the socket", () => sent.length > 0)
+    expect(sent).toEqual([
+      {
+        type: "update",
+        entry: SOURCES[0],
+        url: expect.stringMatching(/^\/_bun\/hmr-update\//),
+        files: ["app/page.ts"],
+      },
+    ])
+    expect(await second.server.asset(sent[0]!.url!)!.text()).toContain('exports.title = "Edited";')
+    await Bun.sleep(50)
+    expect(entries(dir)).toHaveLength(1)
+  })
+
+  test.each<[string, (file: string, dir: string) => unknown]>([
+    ["that does not parse", (file) => Bun.write(file, nodeFs.readFileSync(file, "utf8").slice(0, -20))],
+    ["that is no build", (file) => Bun.write(file, "{}")],
+    [
+      "that names an input that is gone",
+      (file, dir) => {
+        const entry = JSON.parse(nodeFs.readFileSync(file, "utf8")) as { inputs: [string, null][] }
+        entry.inputs.push([join(dir, "node_modules/gone/index.js"), null])
+        return Bun.write(file, JSON.stringify(entry))
+      },
+    ],
+    ["whose generated input differs", (_file, dir) => Bun.write(join(dir, ".hamur/entry.ts"), "exports.other = 1;")],
+  ])("an entry %s is a miss", async (_what, damage) => {
+    const { dir, file } = await stored()
+    await damage(file, dir)
+    const second = start(dir)
+    const url = await second.serve()
+    expect(second.builds()).toBe(1)
+    expect(second.server.asset(url)).not.toBeNull()
+  })
+
+  test("an entry holds no source text of a file, and the page's map has it when it is asked for", async () => {
+    const { dir, url, code, file } = await stored()
+    const { scripts } = JSON.parse(nodeFs.readFileSync(file, "utf8")) as {
+      scripts: { map: { json: { sourcesContent: (string | null)[] } } }[]
+    }
+    expect(scripts[0]!.map.json.sourcesContent).toEqual([null, null, null])
+    expect(code).toEndWith(`//# sourceMappingURL=${url}.map\n`)
+
+    const second = start(dir)
+    await second.serve()
+    expect(await second.server.asset(`${url}.map`)!.json()).toEqual({
+      version: 3,
+      sources: SOURCES,
+      sourcesContent: SOURCES.map((path) => FILES[path as keyof typeof FILES]),
+      mappings: "AAAA",
+      names: [],
+    })
   })
 })
 
@@ -864,11 +1079,10 @@ return { normalizeBuildOptions };`,
 describe("the runtime's Bun.build bindings", () => {
   const { createBunBuild, transformCacheStats: buildCache } = new Function(
     "BUN_REVISION",
-    "wyhash",
-    `${["../runtime/node/vendor/es-module-lexer.js", "../runtime/esm.js", "../runtime/transform-cache.js"].map(region).join("\n")}
+    `${["../runtime/node/vendor/es-module-lexer.js", "../runtime/esm.js", "../runtime/transform-cache.js", "../runtime/builtins/bun-hash.js"].map(region).join("\n")}
 ${between("//#region ../runtime/builtins/bun-build.js\n", "const LIVE_RELOAD_CLIENT")}
 return { createBunBuild, transformCacheStats };`,
-  )(BUN_REVISION, () => 0) as {
+  )(BUN_REVISION) as {
     createBunBuild: (host: Record<string, unknown>) => {
       build(options: Record<string, unknown>): Promise<{
         success: boolean

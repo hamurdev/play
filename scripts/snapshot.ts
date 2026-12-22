@@ -29,6 +29,7 @@ import { toTree } from "/tree.js"
 const APP = "/home/user/app"
 const CACHES = APP + "/node_modules/.cache"
 const CACHE = CACHES + "/vivari"
+const CLIENT = CACHE + "/client"
 const ANSWER = 'const response = await fetch("http://localhost:3000/"); await response.arrayBuffer(); console.log("GET / " + response.status); process.exit(response.ok ? 0 : 1)'
 const DROP_MAPS = 'import { readdirSync, rmSync } from "node:fs"; const walk = (dir) => { for (const entry of readdirSync(dir, { withFileTypes: true })) { const path = dir + "/" + entry.name; if (entry.isDirectory()) walk(path); else if (/\\\\.(?:[cm]?js|ts|css)\\\\.map$/.test(entry.name)) rmSync(path) } }; walk("node_modules")'
 const project = async (vivari, framework) => {
@@ -37,6 +38,7 @@ const project = async (vivari, framework) => {
   await vivari.fs.mkdir(APP, { recursive: true })
   await vivari.mount(toTree(files), { mountPoint: APP })
 }
+const clientBuilds = async (vivari) => ((await vivari.fs.exists(CLIENT)) ? await vivari.fs.readdir(CLIENT) : []).filter((name) => /^[0-9a-f]{16}\\.json$/.test(name))
 const cacheNames = async (vivari) => ((await vivari.fs.exists(CACHES)) ? await vivari.fs.readdir(CACHES) : [])
 const warm = async (vivari) => {
   let stop = () => {}
@@ -60,6 +62,9 @@ const warm = async (vivari) => {
       result = answerCode === 0
         ? { code: 0, devMs: Math.round(performance.now() - started) }
         : { code: -1, output: \`GET / on port 3000 failed with \${answerCode}\\n\${answerOutput}\` }
+      // The runtime writes the client build a second after it answered the page.
+      for (let tries = 0; answerCode === 0 && tries < 100 && !(await clientBuilds(vivari)).length; tries++)
+        await new Promise((resolve) => setTimeout(resolve, 100))
     }
   } finally {
     stop()
@@ -96,6 +101,9 @@ window.snapshot = async (framework) => {
     const entries = (await vivari.fs.exists(CACHE)) ? (await vivari.fs.readdir(CACHE)).filter((name) => /^[0-9a-f]{16}\\.js$/.test(name)) : []
     let cacheBytes = 0
     for (const name of entries) cacheBytes += (await vivari.fs.stat(\`\${CACHE}/\${name}\`)).size
+    const clients = await clientBuilds(vivari)
+    let clientBytes = 0
+    for (const name of clients) clientBytes += (await vivari.fs.stat(\`\${CLIENT}/\${name}\`)).size
     const deps = await vivari.exportDeps(APP)
     const upload = await fetch(\`/deps/\${framework}.bin\`, { method: "POST", body: deps.snapshot })
     if (!upload.ok) return { code: -1, output: \`the upload of \${framework}.bin answered \${upload.status}\` }
@@ -110,6 +118,8 @@ window.snapshot = async (framework) => {
       devMs: warmed.devMs,
       cacheEntries: entries.length,
       cacheBytes,
+      clientBuilds: clients.length,
+      clientBytes,
       lockfiles,
     }
   } finally {
@@ -140,6 +150,8 @@ interface Snapshot {
   devMs?: number
   cacheEntries?: number
   cacheBytes?: number
+  clientBuilds?: number
+  clientBytes?: number
   lockfiles?: Record<string, string>
 }
 
@@ -230,6 +242,7 @@ try {
     if (made.hamur !== pinned)
       fail(`The dependency snapshot of ${framework} has hamur ${made.hamur}; package.json pins ${pinned}.`)
     if (!made.cacheEntries) fail(`hamur dev in the ${framework} base project wrote no transform cache`)
+    if (!made.clientBuilds) fail(`hamur dev in the ${framework} base project wrote no client build`)
     // ensureDeps keys a project on its lockfile and the package manager it names: the base carries the lockfile the snapshot was keyed on.
     const basePath = join(baseDir, `${framework}.json`)
     const base = (await Bun.file(basePath).json()) as Record<string, string>
@@ -244,7 +257,7 @@ try {
     for (const key of made.keys) manifest[key] = { asset: `${framework}.bin`, bytes: made.bytes }
     console.log(`deps/${framework}.bin: ${made.bytes} bytes, bun install ${made.installMs} ms in the runtime`)
     console.log(
-      `deps/${framework}.bin: transform cache ${made.cacheEntries} entries, ${made.cacheBytes} bytes; the snapshot ${made.bytesBefore} bytes before it, ${made.bytes} after; hamur dev answered / in ${made.devMs} ms`,
+      `deps/${framework}.bin: transform cache ${made.cacheEntries} entries, ${made.cacheBytes} bytes; client build ${made.clientBytes} bytes; the snapshot ${made.bytesBefore} bytes before them, ${made.bytes} after; hamur dev answered / in ${made.devMs} ms`,
     )
   }
   await Bun.write(join(depsDir, "index.json"), JSON.stringify(manifest, null, 2))
