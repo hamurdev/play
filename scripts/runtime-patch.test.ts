@@ -930,6 +930,30 @@ describe("the runtime's ESM rewrite", () => {
   })
 })
 
+describe("the runtime's Bun.Transpiler", () => {
+  const endDeclarations = new Function(
+    `${region("../runtime/typescript-transform.js")}
+${between("function endDeclarations", "const JSX_PROBE = ")}
+return endDeclarations;`,
+  )() as (code: string) => string
+
+  test("an exported object literal ends with a semicolon, as Bun prints it", () => {
+    const reads = 'export const reads = { post: read(getPost, { slug: param("slug") }) }'
+    for (const next of ["export default function Post() {}", "const a = 1", "@Component({})\nclass A {}"])
+      expect(endDeclarations(`${reads}\n\n${next}`)).toBe(`${reads};\n\n${next}`)
+  })
+
+  test.each([
+    'export const reads = { a: "}" };\nconst b = 1',
+    "export const meta = { a: 1 }",
+    "export const size = { a: 1 }.a\nconst b = 1",
+    "export const has = { a: 1 }\nin list",
+    "function f() { return { a: 1 }\n}\nconst b = 1",
+  ])("leaves %j as it is", (code) => {
+    expect(endDeclarations(code)).toBe(code)
+  })
+})
+
 describe("the runtime's plugins", () => {
   afterEach(() => {
     runtimePlugins.onLoadHooks.length = 0
@@ -1224,6 +1248,38 @@ return { createBunBuild, transformCacheStats };`,
         'import { text } from "./text.js";\nimport { value } from "./value.js";\nexport const seen = [text, value];',
     })
     expect((await run(dir)).seen).toEqual([script, 1])
+  })
+
+  test("a relative import of a module a plugin made resolves from the resolveDir of its onLoad()", async () => {
+    const dir = await project({
+      "entry.js": 'export { value } from "virtual:list";',
+      "value.js": 'export const value = "root";',
+      "deep/value.js": 'export const value = "deep";',
+    })
+    const system = moduleSystem(dir)
+    const { build } = createBunBuild({
+      lazy: (name: string) => (name === "path" ? nodePath : nodeFs),
+      process: { cwd: () => dir },
+      warn: () => {},
+      resolveFrom: (spec: string, fromDir: string, conditions?: string[]) =>
+        system.resolveFilename(spec, fromDir, conditions),
+    })
+    const plugin: Bun.BunPlugin = {
+      name: "list",
+      setup(build) {
+        build.onResolve({ filter: /^virtual:/ }, () => ({ path: "list", namespace: "virtual" }))
+        build.onLoad({ filter: /.*/, namespace: "virtual" }, () => ({
+          contents: 'export { value } from "./value.js";',
+          loader: "js",
+          resolveDir: join(dir, "deep"),
+        }))
+      },
+    }
+    const { logs, outputs } = await build({ entrypoints: [join(dir, "entry.js")], plugins: [plugin] })
+    expect(logs.map((log) => log.message)).toEqual([])
+    const code = await outputs[0]!.text()
+    expect(code).toContain('"deep"')
+    expect(code).not.toContain('"root"')
   })
 
   test("the plugins are asked again what a page's build asked them, until nobody wants it", async () => {
