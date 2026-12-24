@@ -76,7 +76,7 @@ describe("the preview origins", () => {
 const config = await loadHamurConfig({ rootDir: new URL("..", import.meta.url).pathname })
 
 describe("the route rules", () => {
-  const rules = createRouteRules(config.routeRules)
+  const rules = createRouteRules(config.routeRules, false)
   const headersOf = (path: string, host: string) => rules.match(path, { host }).rule.headers ?? {}
 
   test("frame the page only from its own origin and isolate it", () => {
