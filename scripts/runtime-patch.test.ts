@@ -1250,7 +1250,7 @@ return { createBunBuild, transformCacheStats };`,
     expect((await run(dir)).seen).toEqual([script, 1])
   })
 
-  test("a relative import of a module a plugin made resolves from the resolveDir of its onLoad()", async () => {
+  test("an import of a module a plugin made resolves from its onLoad()'s resolveDir, and onResolve() sees its path and namespace", async () => {
     const dir = await project({
       "entry.js": 'export { value } from "virtual:list";',
       "value.js": 'export const value = "root";',
@@ -1264,9 +1264,15 @@ return { createBunBuild, transformCacheStats };`,
       resolveFrom: (spec: string, fromDir: string, conditions?: string[]) =>
         system.resolveFilename(spec, fromDir, conditions),
     })
+    const seen: string[] = []
     const plugin: Bun.BunPlugin = {
       name: "list",
       setup(build) {
+        for (const namespace of [undefined, "file", "virtual"])
+          build.onResolve({ filter: /^\.\/value/, ...(namespace && { namespace }) }, (args) => {
+            seen.push(`${namespace ?? "any"}: ${args.path} from ${args.importer} in ${args.namespace}`)
+            return undefined
+          })
         build.onResolve({ filter: /^virtual:/ }, () => ({ path: "list", namespace: "virtual" }))
         build.onLoad({ filter: /.*/, namespace: "virtual" }, () => ({
           contents: 'export { value } from "./value.js";',
@@ -1280,6 +1286,7 @@ return { createBunBuild, transformCacheStats };`,
     const code = await outputs[0]!.text()
     expect(code).toContain('"deep"')
     expect(code).not.toContain('"root"')
+    expect(seen).toEqual(["any: ./value.js from list in virtual", "virtual: ./value.js from list in virtual"])
   })
 
   test("the plugins are asked again what a page's build asked them, until nobody wants it", async () => {
