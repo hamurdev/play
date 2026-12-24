@@ -6,7 +6,7 @@ import { cloneTemplate, keepFromPart } from "./templates.ts"
 
 type Valued = HTMLElement & { value: unknown }
 type TreeRoot = Valued & { expanded: unknown[] }
-type Row = Valued & { selectable?: boolean; expandable?: boolean }
+type Row = Valued & { selectable?: boolean }
 type MenuRoot = HTMLElement & { handle?: MenuHandle; onOpenChangeComplete?: (open: boolean) => void }
 
 const valueOf = (event: Event) => (event as CustomEvent<{ value: unknown }>).detail.value
@@ -226,7 +226,6 @@ export class TreeView {
     row.dataset.path = path
     if (folder) {
       row.selectable = false
-      row.expandable = true
       this.#mark(row, path)
     }
     row.querySelector("[data-name]")!.textContent = name
