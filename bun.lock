@@ -12,7 +12,7 @@
         "@hamur/adapter-html": "0.7.0",
         "@hamur/icon": "0.7.0",
         "@hamur/seo": "0.7.0",
-        "@hamur/ui-web": "0.5.0",
+        "@hamur/ui-web": "0.8.0",
         "@vivari/core": "1.14.0",
         "hamur": "0.7.0",
       },
@@ -64,11 +64,11 @@
 
     "@hamur/tailwind": ["@hamur/tailwind@0.7.0", "", { "peerDependencies": { "@tailwindcss/node": "^4.3.5", "@tailwindcss/oxide": "^4.3.5", "hamur": "0.7.0", "tailwindcss": "^4.3.5" } }, "sha512-Bu+SA5dPE0qgctQezhYylBjLxNjolclC11Gkh2uvGUXNJ2VPnB6Gf65LF+Krr6THr9+xiHtYAWqEJNvVnffM1w=="],
 
-    "@hamur/ui-core": ["@hamur/ui-core@0.5.0", "", { "dependencies": { "@floating-ui/utils": "^0.2.12", "etiket": "^1.1.0" } }, "sha512-6AzbrILhGJgVuMIZ/35DhBNrH77SiP4Y/qvTYPxQOnlKaeioLg4xLdzikVau0I7rA/raeUa2uALG51ic2IW/Kg=="],
+    "@hamur/ui-core": ["@hamur/ui-core@0.8.0", "", { "dependencies": { "@floating-ui/utils": "^0.2.12", "etiket": "^1.1.0" } }, "sha512-5yWS71v9qBzNwjb/fCCS+zgu/o55JV0FqCp9VLq4e1TG4qySWhEp+57QPndVBH7EHmG07O3ZQL06Hli4uKRh0g=="],
 
-    "@hamur/ui-dom": ["@hamur/ui-dom@0.5.0", "", { "dependencies": { "@floating-ui/dom": "^1.8.0", "@floating-ui/utils": "^0.2.12", "@hamur/ui-core": "0.5.0" } }, "sha512-1yze+dzy3PB7NThTK5kquKfN66Rh0CrE1apdEXslPYfyZZYY2urhiqy0AzSVNKBXAU/MfbXkCimAl2v3ZYDxug=="],
+    "@hamur/ui-dom": ["@hamur/ui-dom@0.8.0", "", { "dependencies": { "@floating-ui/dom": "^1.8.0", "@floating-ui/utils": "^0.2.12", "@hamur/ui-core": "0.8.0" } }, "sha512-XP6yXaQuYo5u3PI9MMGBSbqyXxA8rhHAvu3ZNrWprUf5NY3H3SiE7ob/ZcLh9FyWWKC5cmTzojVgfvEESUpp8A=="],
 
-    "@hamur/ui-web": ["@hamur/ui-web@0.5.0", "", { "dependencies": { "@floating-ui/utils": "^0.2.12", "@hamur/ui-core": "0.5.0", "@hamur/ui-dom": "0.5.0" } }, "sha512-CAhqZeEIGKCXmXdkR1SNF7+Z0EbegS8chk4zUm3VM/XdfCLgZS+NdzxZ5Mz5KTGX4hEK0D5XYNTPm953PZIOAw=="],
+    "@hamur/ui-web": ["@hamur/ui-web@0.8.0", "", { "dependencies": { "@floating-ui/utils": "^0.2.12", "@hamur/ui-core": "0.8.0", "@hamur/ui-dom": "0.8.0" } }, "sha512-0zM2G+1WkBv0c6r5mrs7R6mcxKe0/E2xGaXpEgPoXg1A9E8XLRkxNgmhu2N7aaSiJ/xzzfktWni/tiuyWvX6sw=="],
 
     "@iconify-json/lucide": ["@iconify-json/lucide@1.2.167", "", { "dependencies": { "@iconify/types": "*" } }, "sha512-fuH9gYJXaLN8TcoyhrOg4jhkHaXE0IpneKZ5mNeuXgNPkmGNY1x9qopmC1h04cNS9WfXYdWFVZsnypVg3cM/2A=="],
 

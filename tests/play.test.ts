@@ -231,6 +231,11 @@ async function parts(tab: Tab, base: Record<string, string>): Promise<void> {
       '[...document.querySelectorAll("hamur-tree-item[data-folder]")].filter((item) => item.getAttribute("aria-expanded") !== "true").map((item) => item.dataset.path)',
     ),
   ).toEqual([])
+  expect(
+    await tab.evaluate<string[]>(
+      '[...document.querySelectorAll("hamur-tree-item[data-folder]")].filter((item) => !item.querySelector(":scope > hamur-tree-item-content > hamur-tree-item-toggle")?.checkVisibility()).map((item) => item.dataset.path)',
+    ),
+  ).toEqual([])
   expect(await tab.evaluate<string>(selectedFile)).toBe(PAGE)
 
   const second = files.includes("package.json") ? "package.json" : files.find((path) => path !== PAGE)!
