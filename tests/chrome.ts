@@ -58,6 +58,8 @@ export interface Tab {
   /** Pauses the tab's main thread and reads where it runs, for a page that answers nothing else; empty when it does not pause either. */
   stack(): Promise<string[]>
   click(selector: string): Promise<void>
+  /** Moves the pointer over the middle of the element. */
+  hover(selector: string): Promise<void>
   chord(key: string, modifiers: Modifier[]): Promise<void>
   /** Presses a named key on the focused element; Enter submits its form, as a typed one does. */
   press(key: NamedKey): Promise<void>
@@ -291,6 +293,21 @@ export async function launchChrome(executable: string): Promise<Chrome> {
       }
       const mouse = (type: string, x: number, y: number, buttons: number) =>
         send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 }, page)
+      const pointAt = async (selector: string) => {
+        const box = await evaluateIn<{ x: number; y: number } | null>(
+          page,
+          `(() => {
+            const element = document.querySelector(${JSON.stringify(selector)})
+            if (!element) return null
+            element.scrollIntoView({ block: "center", inline: "center" })
+            const rect = element.getBoundingClientRect()
+            return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+          })()`,
+        )
+        if (!box) throw new Error(`nothing matches ${selector}`)
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: box.x, y: box.y }, page)
+        return box
+      }
 
       return {
         events,
@@ -377,19 +394,11 @@ export async function launchChrome(executable: string): Promise<Chrome> {
               `${functionName || "(anonymous)"} ${url}:${location.lineNumber + 1}:${location.columnNumber + 1}`,
           )
         },
+        async hover(selector) {
+          await pointAt(selector)
+        },
         async click(selector) {
-          const box = await evaluateIn<{ x: number; y: number } | null>(
-            page,
-            `(() => {
-              const element = document.querySelector(${JSON.stringify(selector)})
-              if (!element) return null
-              element.scrollIntoView({ block: "center", inline: "center" })
-              const rect = element.getBoundingClientRect()
-              return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
-            })()`,
-          )
-          if (!box) throw new Error(`nothing matches ${selector}`)
-          await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: box.x, y: box.y }, page)
+          const box = await pointAt(selector)
           await mouse("mousePressed", box.x, box.y, 1)
           await mouse("mouseReleased", box.x, box.y, 0)
         },

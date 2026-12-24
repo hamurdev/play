@@ -1015,6 +1015,116 @@ test.skipIf(!executable)(
   900_000,
 )
 
+/** Keeps the URL of each worker the page starts under the name `types`. */
+const TYPES_WORKER = `(() => {
+  globalThis.playTypes = []
+  globalThis.Worker = class extends Worker {
+    constructor(url, options) {
+      super(url, options)
+      if (options?.name === "types") playTypes.push(new URL(url, location.href).href)
+    }
+  }
+})()`
+
+const TYPED = `import { read, useData } from "@hamur/adapter-html"
+import type { AppPath } from "hamur/app"
+import { getPost } from "#server"
+export const team: AppPath = "/team"
+export const reads = { post: read(getPost, { slug: "a" }) }
+export default function Home(): string {
+const { post } = useData(reads)
+return post`
+
+const MARKED = '[...document.querySelectorAll(".cm-lintRange-error")].map((mark) => mark.textContent)'
+const TOOLTIP = 'document.querySelector(".cm-tooltip-hover")?.textContent ?? ""'
+
+test.skipIf(!executable)(
+  "the editor knows the types of the project and of hamur typegen, and ?types=0 downloads none of it",
+  async () => {
+    chrome = await launchChrome(executable!)
+    const tab = await chrome.open(1440, 900)
+    await tab.addScript(TYPES_WORKER)
+    const marked = (what: string, expected: string[]) =>
+      until(what, async () =>
+        JSON.stringify(await tab.evaluate<string[]>(MARKED)) === JSON.stringify(expected) ? true : undefined,
+      )
+    const type = async (text: string) => {
+      await tab.click(".cm-content")
+      await tab.chord("a", ["Control"])
+      await tab.insertText(text)
+    }
+    try {
+      await tab.navigate(url("/"))
+      await until("the boot did not reach ready", () => tab.evaluate<boolean>(READY), 480_000)
+      const ready = performance.now()
+      await type(`${TYPED}.titel }`)
+      await marked("the wrong field and the unknown path were not underlined", ["team", "titel"])
+      console.log(`types: the first problems ${Math.round(performance.now() - ready)} ms after ready`)
+      const [worker, ...others] = await tab.evaluate<string[]>("playTypes")
+      expect(worker).toBeTruthy()
+      expect(others).toEqual([])
+      await tab.hover(".cm-line:last-child .cm-lintRange-error")
+      await until("the problem did not show TypeScript's text", async () =>
+        (await tab.evaluate<string>(TOOLTIP)).includes(
+          "Property 'titel' does not exist on type '{ title: string; loadedAt: string; }'. Did you mean 'title'?",
+        )
+          ? true
+          : undefined,
+      )
+
+      await type(TYPED)
+      const typed = performance.now()
+      await tab.insertText(".")
+      await until("no completion offered the fields of the handler's answer", async () =>
+        (await tab.evaluate<string>('document.querySelector(".cm-tooltip-autocomplete ul")?.innerText ?? ""'))
+          .split("\n")
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .join() === "loadedAt,title"
+          ? true
+          : undefined,
+      )
+      console.log(`types: the completions ${Math.round(performance.now() - typed)} ms after the key`)
+      await tab
+        .screenshot()
+        .then((png) => Bun.write(`${RESULTS}/play-types.png`, png))
+        .catch(() => {})
+      await tab.press("Escape")
+
+      await type(`${TYPED}.title }`)
+      await marked("the right field kept its underline", ["team"])
+      await tab.hover(".cm-line:nth-child(5) .tok-function")
+      await until("the pointer over a name showed no type", async () =>
+        (await tab.evaluate<string>(TOOLTIP)).includes("read<") ? true : undefined,
+      )
+
+      await tab.click("[data-command-line]")
+      await tab.insertText("bunx hamur add page team")
+      await tab.press("Enter")
+      await marked("the path of a new page stayed unknown", [])
+
+      await tab.navigate(url("/?types=0"))
+      await until("the boot with ?types=0 did not reach ready", () => tab.evaluate<boolean>(READY), 480_000)
+      await type(`${TYPED}.titel }`)
+      await Bun.sleep(3000)
+      expect(await tab.evaluate<string[]>("playTypes")).toEqual([])
+      expect(await tab.evaluate<string[]>(MARKED)).toEqual([])
+      expect(
+        await tab.evaluate<string[]>('performance.getEntriesByType("resource").map((entry) => entry.name)'),
+      ).not.toContain(worker!)
+    } catch (error) {
+      await report(tab, "types", error).catch((failure: unknown) =>
+        console.error(`The report failed too: ${message(failure)}`),
+      )
+      throw error
+    } finally {
+      await chrome?.close()
+      chrome = undefined
+    }
+  },
+  600_000,
+)
+
 test.skipIf(!executable)(
   "a command typed under Output runs in the project, and the page it adds renders in the preview",
   async () => {

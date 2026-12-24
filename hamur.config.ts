@@ -75,6 +75,7 @@ export default defineConfig(() => ({
     "/github/**": { noindex: true },
     // The platform serves public files under unconditional rules only; a worker of the page needs COEP of its own.
     "/assets/**": { headers: ISOLATED },
+    "/_hamur/**": { headers: ISOLATED },
   },
   // The preview origins are framed by the page; the page keeps the header through its route rule.
   server: { securityHeaders: { "x-frame-options": false } },
