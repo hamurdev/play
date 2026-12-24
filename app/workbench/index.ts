@@ -11,6 +11,7 @@ import "@hamur/ui-web/toast"
 import "@hamur/ui-web/toggle"
 import "@hamur/ui-web/toggle-group"
 import "@hamur/ui-web/tree"
+import type { Extension } from "@codemirror/state"
 import { BootError, bootError, KEEP_CHANGES, otherVersion } from "../../shared/boot.ts"
 import { importKey, importNotice, importPathOf, importRepository, type GitHubSource } from "../../shared/github.ts"
 import { decodeLink, encodeLink, LinkError, type LinkInput } from "../../shared/link.ts"
@@ -36,9 +37,10 @@ import { Project, type ProjectEvents } from "./project.ts"
 import { RuntimeQueue } from "./queue.ts"
 import { Session } from "./session.ts"
 import { createStore, type PlayState } from "./store.ts"
+import type { Types } from "./types/client.ts"
 import { AppPicker } from "./views/apps.ts"
 import { createAsk } from "./views/dialog.ts"
-import { createEditor, editorState, EditorStates } from "./views/editor.ts"
+import { createEditor, editorState, EditorStates, typesSlot } from "./views/editor.ts"
 import { Output } from "./views/output.ts"
 import { PreviewView } from "./views/preview.ts"
 import { createSteps, stepDetail } from "./views/steps.ts"
@@ -105,6 +107,9 @@ export function startWorkbench(
   let unwatch: (() => void) | undefined
   let shown: string | undefined
   let quiet = false
+  let types: Types | undefined
+  let typed: Extension = []
+  let typesStarted = false
 
   const renderSteps = createSteps(island)
   const preview = new PreviewView(island, store, (path) => session?.previewUrl(path), signal)
@@ -186,6 +191,32 @@ export function startWorkbench(
         ? editorState("", "", { save() {}, change() {} })
         : editors.get(active, () => project?.files.get(active) ?? ""),
     )
+    showTypes()
+  }
+
+  const showTypes = () => view.dispatch({ effects: typesSlot.reconfigure(typed) })
+
+  const startTypes = async () => {
+    const asked = new URLSearchParams(location.search).get("types")
+    if (asked === "0" || (asked !== "1" && matchMedia("(pointer: coarse)").matches)) return
+    const [{ Types }, { recheck, typesExtension }] = await Promise.all([
+      import("./types/client.ts"),
+      import("./views/types.ts"),
+    ])
+    if (signal.aborted) return
+    types = new Types(session!, {
+      texts: () => {
+        const paths = store.get().tabs.flatMap((tab) => (tab.unsaved || tab.path === shown ? [tab.path] : []))
+        return Object.fromEntries(paths.map((path) => [path, textOf(path) ?? ""]))
+      },
+      changed: () => view.dispatch({ effects: recheck.of(null) }),
+      failed: () => {
+        typed = []
+        showTypes()
+      },
+    })
+    typed = typesExtension(types, () => shown)
+    showTypes()
   }
 
   const openFile = (path: string) =>
@@ -551,6 +582,10 @@ export function startWorkbench(
       state.preview !== last.preview
     )
       renderSteps(state)
+    if (state.preview.live && !typesStarted) {
+      typesStarted = true
+      startTypes().catch((error: unknown) => console.error("[play] The editor goes on without types", error))
+    }
     if (state.dev !== last.dev) setEnabled("[data-reload], [data-open]", state.dev.kind === "ready")
     if (state.tabs !== last.tabs || state.active !== last.active) {
       tabs.render(state)
@@ -636,6 +671,7 @@ export function startWorkbench(
     stopStore()
     unwatch?.()
     detach?.()
+    types?.stop()
     view.destroy()
     await boot.stop().catch((error: unknown) => console.error("[play] The teardown failed", error))
   }

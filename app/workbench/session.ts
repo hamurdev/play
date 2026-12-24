@@ -233,12 +233,18 @@ export class Session implements Runtime {
     return paths.sort()
   }
 
-  /** Calls `changed` with the paths that changed outside the generated folders, once they have settled. */
-  watch(changed: (paths: string[]) => void): () => void {
+  /** The names in one folder, generated ones too, folders ending in `/`. */
+  async entries(dir: string): Promise<string[]> {
+    const entries = await this.vivari.fs.readdir(dir ? `${APP_DIR}/${dir}` : APP_DIR, { withFileTypes: true })
+    return entries.map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name))
+  }
+
+  /** Calls `changed` with the paths that changed and are `watched`, by default those outside the generated folders, once they have settled. */
+  watch(changed: (paths: string[]) => void, watched: (path: string) => boolean = isShown): () => void {
     let timer: ReturnType<typeof setTimeout> | undefined
     const paths = new Set<string>()
     const stop = this.vivari.on("fs-change", ({ path }) => {
-      if (!path.startsWith(`${APP_DIR}/`) || !isShown(path.slice(APP_DIR.length + 1))) return
+      if (!path.startsWith(`${APP_DIR}/`) || !watched(path.slice(APP_DIR.length + 1))) return
       paths.add(path.slice(APP_DIR.length + 1))
       clearTimeout(timer)
       timer = setTimeout(() => {

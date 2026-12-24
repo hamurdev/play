@@ -1,6 +1,6 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands"
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search"
-import { EditorState, RangeSetBuilder, StateField, type Extension } from "@codemirror/state"
+import { Compartment, EditorState, RangeSetBuilder, StateField, type Extension } from "@codemirror/state"
 import {
   Decoration,
   drawSelection,
@@ -51,6 +51,9 @@ const colours = (language: string): Extension =>
     provide: (field) => EditorView.decorations.from(field),
   })
 
+/** Where the types of the shown tab go once their worker runs. */
+export const typesSlot = new Compartment()
+
 export interface EditorEvents {
   save(): void
   change(): void
@@ -84,6 +87,7 @@ export function editorState(path: string, text: string, events: EditorEvents): E
       ]),
       EditorState.tabSize.of(2),
       colours(languageOf(path)),
+      typesSlot.of([]),
       EditorView.updateListener.of((update) => {
         if (update.docChanged) events.change()
       }),
