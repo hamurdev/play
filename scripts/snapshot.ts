@@ -104,20 +104,7 @@ window.snapshot = async (framework) => {
     const clients = await clientBuilds(vivari)
     let clientBytes = 0
     for (const name of clients) clientBytes += (await vivari.fs.stat(\`\${CLIENT}/\${name}\`)).size
-    let deps = await vivari.exportDeps(APP)
-    if (deps.snapshot.byteLength > ${MAX_ASSET}) {
-      // The transform cache is optional. Keep the packages and the client build intact.
-      console.log(framework, "snapshot before trimming", deps.snapshot.byteLength, "installed", bytesBefore, "transforms", cacheBytes, "client", clientBytes)
-      for (const name of await vivari.fs.readdir(CACHE))
-        if (name.endsWith(".js")) await vivari.fs.rm(CACHE + "/" + name)
-      deps = await vivari.exportDeps(APP)
-      if (deps.snapshot.byteLength > ${MAX_ASSET}) {
-        const path = "/home/user/sizes.mjs"
-        await vivari.fs.writeFile(path, 'import {readdirSync,statSync} from "node:fs";const files=[];function visit(dir){for(const e of readdirSync(dir,{withFileTypes:true})){const file=dir+"/"+e.name;if(e.isDirectory())visit(file);else if(e.isFile())files.push([statSync(file).size,file])}}visit("node_modules");console.log(files.sort((a,b)=>b[0]-a[0]).slice(0,30))')
-        const sizes = await vivari.spawn("bun", [path], {cwd: APP})
-        console.log(await sizes.output.text())
-      }
-    }
+    const deps = await vivari.exportDeps(APP)
     const upload = await fetch(\`/deps/\${framework}.bin\`, { method: "POST", body: deps.snapshot })
     if (!upload.ok) return { code: -1, output: \`the upload of \${framework}.bin answered \${upload.status}\` }
     return {
@@ -248,8 +235,8 @@ try {
   const manifest: Record<string, { asset: string; bytes: number }> = {}
   for (const framework of FRAMEWORKS) {
     const made = await view.evaluate<Snapshot>(`snapshot(${JSON.stringify(framework)})`)
-    if ((made.bytes ?? 0) > MAX_ASSET)
-      fail(`deps/${framework}.bin is ${made.bytes} bytes; a static file of the platform holds at most ${MAX_ASSET}`)
+    if ((made.bytes ?? 0) > 2 * MAX_ASSET)
+      fail(`deps/${framework}.bin is ${made.bytes} bytes; two static files hold at most ${2 * MAX_ASSET}`)
     if (made.code !== 0 || !made.keys || made.bytes === undefined || !made.lockfiles)
       fail(`the ${framework} base project's dependency snapshot failed with ${made.code}\n${made.output}`)
     if (made.hamur !== pinned)
@@ -282,6 +269,14 @@ try {
     if (status !== "restored")
       fail(`the ${framework} snapshot read back as "${status}"; ensureDeps should restore it from deps/index.json`)
     console.log(`deps/${framework}.bin: restored from deps/index.json`)
+    // Workers Static Assets caps each file at 25 MiB. Keep the warm caches in the snapshot.
+    const path = join(depsDir, `${framework}.bin`)
+    const file = Bun.file(path)
+    if (file.size > MAX_ASSET) {
+      await Bun.write(path + ".0", file.slice(0, MAX_ASSET))
+      await Bun.write(path + ".1", file.slice(MAX_ASSET))
+      await rm(path)
+    }
   }
 } finally {
   view.close()
