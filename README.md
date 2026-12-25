@@ -17,7 +17,7 @@ Run a [Hamur](https://hamur.dev) app in your browser, edit it live and share it 
 
 ## Start with a framework
 
-[HTML](https://play.hamur.dev) · [React](https://play.hamur.dev/?framework=react) · [Preact](https://play.hamur.dev/?framework=preact) · [Vue](https://play.hamur.dev/?framework=vue) · [Svelte](https://play.hamur.dev/?framework=svelte) · [Solid](https://play.hamur.dev/?framework=solid) · [Angular](https://play.hamur.dev/?framework=angular)
+[HTML](https://play.hamur.dev) · [React](https://play.hamur.dev/?framework=react) · [Preact](https://play.hamur.dev/?framework=preact) · [Vue](https://play.hamur.dev/?framework=vue) · [Svelte](https://play.hamur.dev/?framework=svelte) · [Solid](https://play.hamur.dev/?framework=solid) · [Angular](https://play.hamur.dev/?framework=angular) · [Qwik](https://play.hamur.dev/?framework=qwik)
 
 ## Open a GitHub repository
 

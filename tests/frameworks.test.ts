@@ -13,8 +13,8 @@ const EDITS: Record<string, string> = {
   svelte: `<h1>${EDITED}</h1>`,
   ts: `import { Component } from "@angular/core"; @Component({ template: "<h1>${EDITED}</h1>" }) export default class Home {}`,
 }
-/** `hamur dev` reloads the page for an edit of an Angular component's class file; only a `templateUrl` or `styleUrl` file updates in place. */
-const RELOADS = new Set<string>(["angular"])
+/** `hamur dev` reloads the page when an Angular component class or a Qwik page module changes. */
+const RELOADS = new Set<string>(["angular", "qwik"])
 const RESULTS = `${import.meta.dir}/../test-results`
 const READY = 'document.querySelector(\'[data-step="ready"]\')?.dataset.state === "done"'
 const OUTPUT = 'document.querySelector("[data-output]")?.textContent ?? ""'
@@ -75,7 +75,10 @@ for (const framework of FRAMEWORKS.filter((name) => name !== "html"))
       >
       const page = Object.keys(base).find((path) => /^app\/pages\/index\.[a-z]+$/.test(path))
       expect(page).toBeTruthy()
-      const edit = EDITS[page!.slice(page!.lastIndexOf(".") + 1)]
+      const edit =
+        framework === "qwik"
+          ? `import { component$ } from "@qwik.dev/core"; export default component$(() => <h1>${EDITED}</h1>)`
+          : EDITS[page!.slice(page!.lastIndexOf(".") + 1)]
       expect(edit).toBeTruthy()
       const heading = /<h1[^>]*>([^<]*)<\/h1>/.exec(base[page!]!)?.[1]?.trim()
       expect(heading).toBeTruthy()

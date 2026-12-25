@@ -1,7 +1,7 @@
 import { unknownFramework } from "./boot.ts"
 
 /** The base projects the playground offers, each a framework `hamur init --framework` takes; the first is the default. */
-export const FRAMEWORKS = ["html", "react", "preact", "vue", "svelte", "solid", "angular"] as const
+export const FRAMEWORKS = ["html", "react", "preact", "vue", "svelte", "solid", "angular", "qwik"] as const
 
 export type Framework = (typeof FRAMEWORKS)[number]
 
