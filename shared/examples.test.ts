@@ -39,12 +39,6 @@ describe("the description", () => {
   })
 })
 
-test("an example using the Qwik adapter is playable", () => {
-  const example = read({ "package.json": pkg({ dependencies: { "@hamur/adapter-qwik": "1.2.3" } }) })
-  expect(example.framework).toBe("qwik")
-  expect(example.why).toBeUndefined()
-})
-
 describe("why it does not run", () => {
   afterEach(() => {
     delete FAILS.demo
@@ -57,8 +51,8 @@ describe("why it does not run", () => {
   })
 
   test("a framework the playground does not offer", () => {
-    const files = { "package.json": pkg({ dependencies: { "@hamur/adapter-other": "1.2.3" } }) }
-    expect(read(files).why).toBe("The playground does not run other yet.")
+    const files = { "package.json": pkg({ dependencies: { "@hamur/adapter-qwik": "1.2.3" } }) }
+    expect(read(files).why).toBe("The playground does not run qwik yet.")
   })
 
   test("a package of any package.json that needs more than the in-browser Bun has", () => {

@@ -10,7 +10,7 @@
 
     { "framework"?: string, "files": { "<path>": "<text>" | null }, "open"?: string[], "preview"?: string }
 
-- `framework`: `html` (the default), `react`, `preact`, `vue`, `svelte`, `solid`, `angular` or `qwik`.
+- `framework`: `html` (the default), `react`, `preact`, `vue`, `svelte`, `solid` or `angular`.
 - `files`: each path added to the base project or changed, with its whole text; `null` deletes a base project file.
 - `open`: the paths to open in tabs, the first shown.
 - `preview`: the path the preview shows, starting with `/`.

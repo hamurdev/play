@@ -22,7 +22,6 @@ const LABELS: Record<string, { label: string; color: string }> = {
   svelte: { label: "Svelte", color: "#ff3e00" },
   solid: { label: "Solid", color: "#4f88c6" },
   angular: { label: "Angular", color: "#f0307a" },
-  qwik: { label: "Qwik", color: "#18b6f6" },
 }
 
 const KEYWORD = "#d6a5e8"
