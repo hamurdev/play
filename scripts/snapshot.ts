@@ -104,7 +104,20 @@ window.snapshot = async (framework) => {
     const clients = await clientBuilds(vivari)
     let clientBytes = 0
     for (const name of clients) clientBytes += (await vivari.fs.stat(\`\${CLIENT}/\${name}\`)).size
-    const deps = await vivari.exportDeps(APP)
+    let deps = await vivari.exportDeps(APP)
+    if (deps.snapshot.byteLength > ${MAX_ASSET}) {
+      // The transform cache is optional. Keep the packages and the client build intact.
+      console.log(framework, "snapshot before trimming", deps.snapshot.byteLength, "installed", bytesBefore, "transforms", cacheBytes, "client", clientBytes)
+      for (const name of await vivari.fs.readdir(CACHE))
+        if (name.endsWith(".js")) await vivari.fs.rm(CACHE + "/" + name)
+      deps = await vivari.exportDeps(APP)
+      if (deps.snapshot.byteLength > ${MAX_ASSET}) {
+        const path = "/home/user/sizes.mjs"
+        await vivari.fs.writeFile(path, 'import {readdirSync,statSync} from "node:fs";const files=[];function visit(dir){for(const e of readdirSync(dir,{withFileTypes:true})){const file=dir+"/"+e.name;if(e.isDirectory())visit(file);else if(e.isFile())files.push([statSync(file).size,file])}}visit("node_modules");console.log(files.sort((a,b)=>b[0]-a[0]).slice(0,30))')
+        const sizes = await vivari.spawn("bun", [path], {cwd: APP})
+        console.log(await sizes.output.text())
+      }
+    }
     const upload = await fetch(\`/deps/\${framework}.bin\`, { method: "POST", body: deps.snapshot })
     if (!upload.ok) return { code: -1, output: \`the upload of \${framework}.bin answered \${upload.status}\` }
     return {
