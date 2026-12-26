@@ -112,6 +112,13 @@ describe("share links", () => {
     expect(await decodeLink(href)).toEqual(input)
   })
 
+  test("a link of the root app of a workspace names no app", async () => {
+    const input: LinkInput = { framework: "html", version: "0.3.0", files: { "app/pages/index.ts": "x" }, app: "" }
+    const href = await encodeLink(input)
+    expect(href).not.toContain("app=")
+    expect((await decodeLink(href)).app).toBeUndefined()
+  })
+
   test("an app that is not a path inside the project is refused", async () => {
     const link = (app: string) => linkWith(`files=${gzipBase64Url("{}")}&app=${app}`)
     expect(await refusal(link("../x"))).toBe('app: "../x" is not a path inside the project')
