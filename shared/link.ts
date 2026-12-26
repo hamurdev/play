@@ -24,7 +24,8 @@ const MAX_JSON_BYTES = 8 * LINK_LIMITS.bytes
 export async function encodeLink(input: LinkInput, origin: string = LINK_ORIGIN): Promise<string> {
   checkFiles(input.files)
   if (input.preview !== undefined) checkPreview(input.preview)
-  if (input.app !== undefined) checkApp(input.app)
+  // `""` is the root app of a workspace, which a link without an app opens.
+  if (input.app) checkApp(input.app)
   const sorted = Object.fromEntries(
     Object.keys(input.files)
       .sort()
@@ -34,7 +35,7 @@ export async function encodeLink(input: LinkInput, origin: string = LINK_ORIGIN)
   const parts = [`v=${encodeValue(input.version)}`, `files=${toBase64Url(await gzip(json))}`]
   if (input.open?.length) parts.push(`open=${input.open.map(encodeValue).join(",")}`)
   if (input.preview !== undefined) parts.push(`preview=${encodeValue(input.preview)}`)
-  if (input.app !== undefined) parts.push(`app=${encodeValue(input.app)}`)
+  if (input.app) parts.push(`app=${encodeValue(input.app)}`)
   const url = new URL(origin)
   if (input.framework !== "html" && url.pathname === "/") url.searchParams.set("framework", input.framework)
   return `${url.href}#${parts.join("&")}`
