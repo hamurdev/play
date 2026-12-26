@@ -35,21 +35,7 @@ jobs:
           bun-version: 1.5.0
           no-cache: true
       - run: bun install --frozen-lockfile
-      - name: Restore the base projects and package snapshots
-        id: snapshots
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            public/base
-            public/deps
-            shared/examples.json
-          key: snapshots-${{ hashFiles('bun.lock', 'patches/**', 'scripts/**', 'shared/frameworks.ts', 'shared/examples.ts') }}
-      - name: Make the example list
-        if: steps.snapshots.outputs.cache-hit != 'true'
-        run: bun scripts/examples.ts
-      - name: Make the base projects and package snapshots
-        if: steps.snapshots.outputs.cache-hit != 'true'
-        run: bun scripts/snapshot.ts
+      - uses: ./.github/actions/snapshots
       - name: Build
         shell: bash
         run: bunx hamur build . --preset cloudflare 2>&1 | tee build.log
