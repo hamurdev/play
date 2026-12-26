@@ -1,0 +1,23 @@
+name: snapshots
+description: Restore the base projects, the package snapshots and the example list, or make them.
+
+runs:
+  using: composite
+  steps:
+    - name: Restore the base projects and package snapshots
+      id: snapshots
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          public/base
+          public/deps
+          shared/examples.json
+        key: snapshots-${{ hashFiles('bun.lock', 'patches/**', 'scripts/**', 'shared/**', '!shared/examples.json') }}
+    - name: Make the example list
+      if: steps.snapshots.outputs.cache-hit != 'true'
+      shell: bash
+      run: bun scripts/examples.ts
+    - name: Make the base projects and package snapshots
+      if: steps.snapshots.outputs.cache-hit != 'true'
+      shell: bash
+      run: bun scripts/snapshot.ts
