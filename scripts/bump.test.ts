@@ -44,15 +44,17 @@ const npm =
   (command: string): Run =>
     command === "npm view hamur dist-tags.latest"
       ? { code: 0, stdout: `${latest}\n` }
-      : command.startsWith("npm view @hamur/adapter-")
-        ? adapter
-        : command.startsWith("npm view @hamur/tailwind@")
-          ? tailwind
-          : command.startsWith("npm view @hamur/icon@")
-            ? icon
-            : /^npm view @hamur\/(?:seo|fonts)@/.test(command)
-              ? { code: 0, stdout: `${latest}\n` }
-              : { code: 0, stdout: "" }
+      : command.startsWith("gh pr list")
+        ? { code: 0, stdout: "[]" }
+        : command.startsWith("npm view @hamur/adapter-")
+          ? adapter
+          : command.startsWith("npm view @hamur/tailwind@")
+            ? tailwind
+            : command.startsWith("npm view @hamur/icon@")
+              ? icon
+              : /^npm view @hamur\/(?:seo|fonts)@/.test(command)
+                ? { code: 0, stdout: `${latest}\n` }
+                : { code: 0, stdout: "" }
 
 describe("bump", () => {
   test("1. the pinned release is the latest: nothing to do", async () => {
@@ -62,15 +64,53 @@ describe("bump", () => {
     expect(calls).toEqual(["npm view hamur dist-tags.latest"])
   })
 
-  test("2. the branch of the latest release is on origin: nothing to do", async () => {
-    const { host, calls, out } = standIn((command) =>
-      command === "git ls-remote --heads origin chore/hamur-0.3.0"
-        ? { code: 0, stdout: "abc123\trefs/heads/chore/hamur-0.3.0\n" }
-        : npm("0.3.0")(command),
+  const earlier = (pulls: string, pushed: string, runs = "[]") =>
+    standIn((command) =>
+      command.startsWith("gh pr list")
+        ? { code: 0, stdout: pulls }
+        : command === "git ls-remote --heads origin chore/hamur-0.3.0"
+          ? { code: 0, stdout: pushed }
+          : command.startsWith("gh run list")
+            ? { code: 0, stdout: runs }
+            : npm("0.3.0")(command),
     )
+  const HEAD = "abc123\trefs/heads/chore/hamur-0.3.0\n"
+  const OPEN = '[{"state":"OPEN","isCrossRepository":false}]'
+  const made = (calls: string[]) =>
+    calls.filter((call) => /^(?:bun|git (?!ls-remote)|gh pr create|gh workflow run)/.test(call))
+
+  test("2. the branch, the pull request and the check of the latest release are there: nothing to do", async () => {
+    const { host, calls, out } = earlier(OPEN, HEAD, '[{"databaseId":1}]')
     expect(await bump(host)).toBe(0)
     expect(out).toEqual(["chore/hamur-0.3.0 is already open; nothing to do"])
-    expect(calls.some((call) => call.startsWith("git push") || call.startsWith("gh "))).toBe(false)
+    expect(calls).toContain("gh run list --workflow check.yml --commit abc123 --json databaseId")
+    expect(made(calls)).toEqual([])
+  })
+
+  test("2. a pushed branch with no pull request gets one, then its check", async () => {
+    for (const pulls of ["[]", '[{"state":"CLOSED","isCrossRepository":true}]']) {
+      const { host, calls } = earlier(pulls, HEAD)
+      expect(await bump(host)).toBe(0)
+      expect(made(calls).map((call) => call.split(" --title ")[0])).toEqual([
+        "gh pr create --base main --head chore/hamur-0.3.0",
+        "gh workflow run check.yml --ref chore/hamur-0.3.0",
+      ])
+    }
+  })
+
+  test("2. an open pull request with no check on its commit gets one", async () => {
+    const { host, calls } = earlier(OPEN, HEAD)
+    expect(await bump(host)).toBe(0)
+    expect(made(calls)).toEqual(["gh workflow run check.yml --ref chore/hamur-0.3.0"])
+  })
+
+  test("2. a closed pull request stays closed, with or without its branch", async () => {
+    for (const pushed of [HEAD, ""]) {
+      const { host, calls, out } = earlier('[{"state":"CLOSED","isCrossRepository":false}]', pushed)
+      expect(await bump(host)).toBe(0)
+      expect(out).toEqual(["the pull request of chore/hamur-0.3.0 was closed or merged; nothing to do"])
+      expect(made(calls)).toEqual([])
+    }
   })
 
   test("3. the adapter of the latest release is not on npm", async () => {
@@ -176,6 +216,6 @@ describe("bump", () => {
       command.startsWith("git push") ? { code: 128, stdout: "permission denied" } : npm("0.3.0")(command),
     )
     await expect(bump(host)).rejects.toThrow("git push origin chore/hamur-0.3.0 exited with 128\npermission denied")
-    expect(calls.some((call) => call.startsWith("gh "))).toBe(false)
+    expect(calls.some((call) => call.startsWith("gh pr create") || call.startsWith("gh workflow"))).toBe(false)
   })
 })

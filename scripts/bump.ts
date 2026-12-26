@@ -30,7 +30,7 @@ const RELEASED = [
   ...WITH_HAMUR.filter(({ name }) => !FRAMEWORKS.some((framework) => name === `@hamur/adapter-${framework}`)),
 ]
 
-/** Opens the pull request that moves the playground to npm's latest `hamur`; resolves the exit code. */
+/** Opens the pull request that moves the playground to npm's latest `hamur`, or finishes one an earlier run left; resolves the exit code. */
 export async function bump(host: BumpHost): Promise<number> {
   const must = async (command: string[]): Promise<string> => {
     const result = await host.run(command)
@@ -46,45 +46,76 @@ export async function bump(host: BumpHost): Promise<number> {
     return 0
   }
   const branch = `chore/hamur-${latest}`
-  if ((await must(["git", "ls-remote", "--heads", "origin", branch])).trim()) {
-    host.log(`${branch} is already open; nothing to do`)
+  const pulls = (
+    JSON.parse(
+      await must(["gh", "pr", "list", "--head", branch, "--state", "all", "--json", "state,isCrossRepository"]),
+    ) as {
+      state: string
+      isCrossRepository: boolean
+    }[]
+  ).filter((pull) => !pull.isCrossRepository)
+  const open = pulls.some((pull) => pull.state === "OPEN")
+  if (pulls.length && !open) {
+    host.log(`the pull request of ${branch} was closed or merged; nothing to do`)
     return 0
   }
-  for (const { name, kind } of RELEASED) {
-    const released = await host.run(["npm", "view", `${name}@${latest}`, "version"])
-    if (released.code !== 0 || !released.stdout.trim()) {
-      host.error(`${name} ${latest} is not on npm; hamur and its ${kind} release together`)
+  const pushed = (await must(["git", "ls-remote", "--heads", "origin", branch])).split("\t")[0]!.trim()
+  const notes = `https://github.com/productdevbook/hamur/releases/tag/v${latest}`
+  if (!pushed) {
+    for (const { name, kind } of RELEASED) {
+      const released = await host.run(["npm", "view", `${name}@${latest}`, "version"])
+      if (released.code !== 0 || !released.stdout.trim()) {
+        host.error(`${name} ${latest} is not on npm; hamur and its ${kind} release together`)
+        return 1
+      }
+    }
+    pkg.dependencies.hamur = latest
+    for (const { name, field } of WITH_HAMUR) pkg[field][name] = latest
+    await host.writePackage(`${JSON.stringify(pkg, null, 2)}\n`)
+    const install = await host.run(["bun", "install"])
+    if (install.code !== 0) {
+      host.error(
+        `hamur ${latest} does not install in the playground (bun install exited with ${install.code}); apply the breaking changes of its release notes by hand on ${branch}: ${notes}\n${install.stdout}`,
+      )
       return 1
     }
+    await must(["git", "switch", "--create", branch])
+    await must(["git", "add", "package.json", "bun.lock"])
+    await must(["git", "commit", "--message", `chore: run hamur ${latest}`])
+    await must(["git", "push", "origin", branch])
   }
-  const notes = `https://github.com/productdevbook/hamur/releases/tag/v${latest}`
-  pkg.dependencies.hamur = latest
-  for (const { name, field } of WITH_HAMUR) pkg[field][name] = latest
-  await host.writePackage(`${JSON.stringify(pkg, null, 2)}\n`)
-  const install = await host.run(["bun", "install"])
-  if (install.code !== 0) {
-    host.error(
-      `hamur ${latest} does not install in the playground (bun install exited with ${install.code}); apply the breaking changes of its release notes by hand on ${branch}: ${notes}\n${install.stdout}`,
-    )
-    return 1
+  if (!open)
+    await must([
+      "gh",
+      "pr",
+      "create",
+      "--base",
+      "main",
+      "--head",
+      branch,
+      "--title",
+      `chore: run hamur ${latest}`,
+      "--body",
+      `Runs the playground on hamur ${latest}: ${notes}`,
+    ])
+  // A branch of an earlier run may have its check already; one pushed just now cannot.
+  if (pushed) {
+    const runs = await must([
+      "gh",
+      "run",
+      "list",
+      "--workflow",
+      "check.yml",
+      "--commit",
+      pushed,
+      "--json",
+      "databaseId",
+    ])
+    if ((JSON.parse(runs) as unknown[]).length) {
+      if (open) host.log(`${branch} is already open; nothing to do`)
+      return 0
+    }
   }
-  await must(["git", "switch", "--create", branch])
-  await must(["git", "add", "package.json", "bun.lock"])
-  await must(["git", "commit", "--message", `chore: run hamur ${latest}`])
-  await must(["git", "push", "origin", branch])
-  await must([
-    "gh",
-    "pr",
-    "create",
-    "--base",
-    "main",
-    "--head",
-    branch,
-    "--title",
-    `chore: run hamur ${latest}`,
-    "--body",
-    `Runs the playground on hamur ${latest}: ${notes}`,
-  ])
   await must(["gh", "workflow", "run", "check.yml", "--ref", branch])
   return 0
 }
